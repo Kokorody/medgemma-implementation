@@ -1,0 +1,14 @@
+{
+  "name": "medgemma-obgyn-consultation-workspace",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "preview": "npm run preview -w frontend",
+    "lint": "npm run lint -w frontend",
+    "dev:backend": "python -m uvicorn backend.main:app --reload --port 8080"
+  }
+}

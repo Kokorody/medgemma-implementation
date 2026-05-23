@@ -1,0 +1,9 @@
+node_modules
+dist
+frontend/node_modules
+frontend/dist
+backend/model.gguf
+model.gguf
+.git
+.agents
+secrets/

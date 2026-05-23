@@ -1,0 +1,6 @@
+{
+  "name": "Care OB/GYN AI Assistant",
+  "description": "An OB/GYN AI consultant chatbot with triage capabilities and medical styling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
