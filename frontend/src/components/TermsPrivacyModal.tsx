@@ -175,7 +175,7 @@ export default function TermsPrivacyModal({
                   5. Transfer Data Pemrosesan AI Lintas Batas (UU PDP Pasal 56)
                 </h4>
                 <p className="text-text-secondary text-xs">
-                  Untuk penalaran klinis tingkat lanjut, sistem memanfaatkan infrastruktur Google GenAI (Gemini Cloud). Sebelum dikirimkan, teks disaring secara ketat oleh peladen lokal kami untuk menghapus identitas sensitif (NIK, nomor telepon, kartu). Pemrosesan lintas batas tunduk pada standar kontrak kepatuhan dan transmisi terenkripsi.
+                  Untuk penalaran klinis dan inferensi model medis terspesialisasi (MedGemma), sistem memanfaatkan infrastruktur Google Cloud, Google GenAI, dan Modal Inc. (serverless GPU compute). Sebelum dikirimkan, teks keluhan disaring secara ketat oleh gerbang peladen kami untuk menyamarkan seluruh identitas sensitif (NIK, nomor telepon, kartu identitas/kredit, BPJS). Pemrosesan lintas batas tunduk pada standar kontrak kepatuhan, transmisi terenkripsi TLS 1.3, dan kebijakan tanpa retensi data permanen di peladen inferensi pihak ketiga.
                 </p>
 
                 <h4 className="font-bold text-brand-indigo-700 text-xs uppercase tracking-wider">

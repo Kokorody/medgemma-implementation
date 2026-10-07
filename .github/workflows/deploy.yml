@@ -1,0 +1,142 @@
+name: Cloud Run CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: 'Target Environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: arissa-care
+  REGION: asia-southeast2
+  REPO_NAME: medgemma-repo
+
+jobs:
+  test:
+    name: Run Pytest & Lint Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build -w frontend
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+      - run: |
+          pip install fastapi uvicorn pydantic python-dotenv httpx pytest google-genai slowapi tenacity
+          PYTHONPATH=. pytest backend/tests/ -v
+
+  deploy-staging:
+    name: Build & Deploy to Staging
+    needs: test
+    if: github.ref == 'refs/heads/main' || github.event.inputs.target_env == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      image_digest: ${{ steps.build-image.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Authorize Docker
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and Push Staging Image
+        id: build-image
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:staging"
+          docker build -f Dockerfile.cloudrun -t "${IMAGE}" .
+          docker push "${IMAGE}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}")
+          echo "image_digest=${DIGEST}" >> $GITHUB_OUTPUT
+
+      - name: Deploy to Cloud Run Staging
+        run: |
+          gcloud run deploy medgemma-staging \
+            --image "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:staging" \
+            --platform managed \
+            --region ${{ env.REGION }} \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 2 \
+            --concurrency 80 \
+            --timeout 65s \
+            --memory 512Mi \
+            --cpu 1 \
+            --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=${{ secrets.MODAL_STAGING_URL }},ALLOWED_ORIGINS=*" \
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" \
+            --quiet
+
+  deploy-production:
+    name: Promote Staging Image to Production
+    needs: [test, deploy-staging]
+    if: github.event_name == 'release' || github.event.inputs.target_env == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Authorize Docker
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Re-tag Tested Digest to Production
+        run: |
+          STAGING_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:staging"
+          PROD_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:prod"
+          docker pull "${STAGING_IMAGE}"
+          docker tag "${STAGING_IMAGE}" "${PROD_IMAGE}"
+          docker push "${PROD_IMAGE}"
+
+      - name: Deploy to Cloud Run Production
+        run: |
+          gcloud run deploy medgemma-prod \
+            --image "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:prod" \
+            --platform managed \
+            --region ${{ env.REGION }} \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 3 \
+            --concurrency 80 \
+            --timeout 65s \
+            --memory 512Mi \
+            --cpu 1 \
+            --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=${{ secrets.MODAL_PROD_URL }},ALLOWED_ORIGINS=${{ secrets.PROD_ALLOWED_ORIGIN }}" \
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" \
+            --quiet

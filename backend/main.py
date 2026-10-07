@@ -108,14 +108,17 @@ TRUSTED_PROXIES = {
 
 def get_real_client_ip(request: Request) -> str:
     """
-    Extracts the real client IP address behind reverse proxies (Cloudflare, Cloud Run, Nginx).
-    Only inspects forwarding headers if direct peer is a trusted proxy.
+    Extracts the real client IP address behind reverse proxies (Cloudflare, Cloud Run GFE, Nginx).
+    Only inspects forwarding headers if direct peer is a trusted proxy or environment is Cloud Run.
     """
     peer_ip = request.client.host if request.client and request.client.host else "127.0.0.1"
+    is_cloud_run = bool(os.getenv("K_SERVICE"))
     
     is_trusted = (
+        is_cloud_run or
         peer_ip in TRUSTED_PROXIES or 
         peer_ip.startswith("127.") or 
+        peer_ip.startswith("169.254.") or
         peer_ip == "testclient"
     )
     if is_trusted:
@@ -1086,19 +1089,28 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 logger.warning(f"Embedded GGUF inference error: {e}")
                 raw_clinical_facts = ""
         
-        # 2. Try LM Studio / Local OpenAI-compatible server (with bounded timeout)
-        LOCAL_LLM_URL = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:1234/v1/chat/completions")
-        LOCAL_LLM_MODEL = os.getenv("LOCAL_LLM_MODEL", "medgemma-1.5-4b-it")
-        if not raw_clinical_facts and LOCAL_LLM_URL and (time.time() - start_time) < 25.0:
+        # 2. Try Remote Modal / Local OpenAI-compatible server (with bounded timeout & auth)
+        INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:1234/v1/chat/completions")
+        INFERENCE_MODEL = os.getenv("MODAL_LLM_MODEL") or os.getenv("LOCAL_LLM_MODEL", "google/medgemma-1.5-4b-it")
+        INFERENCE_API_KEY = os.getenv("MODAL_API_KEY") or os.getenv("LOCAL_LLM_API_KEY", "")
+        MODAL_TIMEOUT_SEC = float(os.getenv("MODAL_TIMEOUT_SEC", "20.0"))
+
+        if not raw_clinical_facts and INFERENCE_URL and (time.time() - start_time) < 28.0:
             try:
                 import httpx
                 remaining_budget = max(5.0, 35.0 - (time.time() - start_time))
-                logger.info(f"Connecting to MedGemma on LM Studio ({LOCAL_LLM_URL}, timeout={remaining_budget:.1f}s)...")
-                async with httpx.AsyncClient(timeout=min(15.0, remaining_budget)) as client:
+                target_timeout = min(MODAL_TIMEOUT_SEC, remaining_budget)
+                headers = {}
+                if INFERENCE_API_KEY:
+                    headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
+
+                logger.info(f"Connecting to MedGemma inference endpoint ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
+                async with httpx.AsyncClient(timeout=target_timeout) as client:
                     lm_res = await client.post(
-                        LOCAL_LLM_URL,
+                        INFERENCE_URL,
+                        headers=headers,
                         json={
-                            "model": LOCAL_LLM_MODEL,
+                            "model": INFERENCE_MODEL,
                             "messages": processed_messages,
                             "temperature": 0.4,
                             "max_tokens": 1000
@@ -1107,12 +1119,12 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     if lm_res.status_code == 200:
                         lm_data = lm_res.json()
                         raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
-                        provider_used = "lm_studio"
-                        logger.info("MedGemma (LM Studio) inference completed successfully.")
+                        provider_used = "modal_medgemma" if "modal.run" in INFERENCE_URL else "lm_studio"
+                        logger.info(f"MedGemma ({provider_used}) inference completed successfully.")
                     else:
-                        logger.warning(f"LM Studio returned status {lm_res.status_code}")
+                        logger.warning(f"Inference server returned status {lm_res.status_code}")
             except Exception as lm_err:
-                logger.warning(f"LM Studio local connection failed ({lm_err}). Will fallback to Gemini Cloud.")
+                logger.warning(f"Inference connection failed or timed out ({lm_err}). Will fallback to Gemini Cloud.")
 
         # 3. Fallback to Gemini Clinical Extraction if local MedGemma is offline
         if not raw_clinical_facts:

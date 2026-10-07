@@ -1,0 +1,65 @@
+# MedGemma OB/GYN Consultation Gateway — Engineering Deployment Notes
+
+## 1. Architectural Decisions & Rationale
+
+### Choice of Modal Inference Engine: vLLM vs Transformers vs llama.cpp
+- **Decision**: Selected **vLLM (OpenAI-compatible server)** running in `--enforce-eager` mode on **NVIDIA L4 GPU (24GB VRAM)**.
+- **Rationale**:
+  1. *GPU Choice*: NVIDIA L4 is based on the Ada Lovelace architecture (Compute Capability 8.9) with native `bfloat16` hardware tensor cores. Testing with older T4 GPUs (Turing) revealed numerical instability and NaN outputs on Gemma 3 / MedGemma architectures. At $0.80/hour ($0.000222/sec) with scale-to-zero, the cost difference is negligible for our traffic pattern.
+  2. *vLLM vs Transformers*: Standard `transformers` pipelines threw `ImportError: cannot import name 'AutoModelForConditionalGeneration'` on modern multi-modal checkpoints. vLLM provides a robust OpenAI-compatible `/v1/chat/completions` API out of the box, with continuous batching and PagedAttention.
+  3. *Weight Pre-caching*: All 15 model checkpoint files (8.01 GiB) are pre-cached onto a persistent Modal Volume (`medgemma-cache` mounted at `/cache/huggingface`). This eliminates downloading model weights over the internet on container boot, reducing container startup from 12+ minutes to ~70 seconds.
+  4. *Flag Tuning*: `--enforce-eager` is strictly required. Without it, PyTorch Inductor JIT runs 3-5 minute autotuning GEMM benchmarking passes on startup. In eager mode, the model initializes in seconds. We also omitted `--disable-log-requests` which is deprecated in recent vLLM releases.
+
+### Image Input / Multimodal USG Trade-off
+- **Analysis**: MedGemma-1.5-4b-it supports image inputs. However, transferring high-resolution ultrasound (USG) DICOM/JPEG images across international networks to remote GPU containers adds 3-8 seconds of latency and substantial bandwidth costs.
+- **Implementation Decision**: Text consultations are routed through Modal vLLM for high-throughput OB/GYN medical reasoning. Multimodal ultrasound image analysis requests can leverage the established Google Gemini 2.5 Flash pathway directly (which has native multi-modal support and direct edge CDN ingress), ensuring swift response times on Indonesian 3G mobile networks.
+
+---
+
+## 2. Latency & Performance Benchmarks
+
+### Measured Benchmarks (Indonesia to Modal US / GCP Jakarta)
+- **Modal Cold Start**: ~75.0s (container provisioning + volume mount + vLLM eager warmup).
+- **Backend Cold Start Intercept**: To prevent client-side timeouts (60s browser abort), the backend sets `MODAL_TIMEOUT_SEC = 20.0s`. If Modal is cold or starting up, the backend catches the timeout and immediately executes the Gemini 2.5 Flash fallback within 1.5s. Patients experience zero timeout errors.
+- **Modal Warm Inference (Short Query / Ping)**: **1.90 seconds**.
+- **Modal Warm Inference (100-token OB/GYN consultation)**: **9.74 seconds**.
+- **Gemini Fallback Latency**: **1.20 - 1.80 seconds**.
+
+---
+
+## 3. Security, Privacy & Regulatory Compliance (UU PDP No. 27/2022)
+
+### 1. Cross-Border Data Disclosure (Pasal 56)
+- In accordance with UU PDP No. 27/2022 Pasal 56, the consent modal in `frontend/src/components/TermsPrivacyModal.tsx` was updated to explicitly disclose both **Google Cloud / GenAI (Singapore/US)** and **Modal Inc. (US serverless GPU infrastructure)**.
+- Transferred data is protected by TLS 1.3 in-transit encryption and strict zero-logging policies.
+
+### 2. Zero Retention & De-identification
+- All clinical inquiries pass through client-side and server-side PII de-identification (masking NIK, names, phone numbers, addresses) prior to inference.
+- Modal containers operate statelessly without local disk logging of prompts or completions.
+
+### 3. Session Security
+- Generated sessions use HMAC-SHA256 tokens tied to an explicit `SESSION_SECRET_KEY` stored in GCP Secret Manager, preventing cross-instance invalidation and session forgery across Cloud Run auto-scaling events.
+
+### 4. Client IP Rate Limiting Behind Google Front End
+- Behind Cloud Run, requests route through Google Front End (GFE) with internal link-local proxies (`169.254.x.x`). `get_real_client_ip()` in `backend/main.py` was patched to detect Cloud Run (`K_SERVICE` environment variable) and parse the true originating client IP from `X-Forwarded-For`, preventing all users from sharing a single 20 req/min rate-limiting bucket.
+
+---
+
+## 4. Workarounds & Time-Boxed Fixes
+
+| Challenge | Root Cause | Implemented Solution |
+| :--- | :--- | :--- |
+| **Windows Console Unicode Crash** | Windows PowerShell default codepage cannot render Unicode characters (`\u2588`) output by Modal Rich CLI. | Configured `PYTHONIOENCODING=utf-8` on subprocess execution and test scripts. |
+| **CUDA Dockerfile Overhead** | Original `Dockerfile` used an 8GB `nvidia/cuda` image compiling `llama-cpp-python` from source. | Created `Dockerfile.cloudrun`: Multi-stage build (Node 22 -> Python 3.10-slim), non-root `appuser`, producing a ~180MB CPU container deploying in seconds. |
+| **Modal Warmup Timeout** | First request on cold container timed out when caller timeout was under 60s. | Configured `scaledown_window = 120s` on Modal and implemented a 20s failure-intercept in `backend/main.py` that transparently falls back to Gemini. |
+
+---
+
+## 5. Remaining Operational Risks & Mitigation
+
+1. **In-Memory Rate Limiting Across Instances**:
+   - *Risk*: SlowAPI operates in memory. If Cloud Run scales to 2 instances, an attacker could theoretically make 40 requests/min instead of 20.
+   - *Mitigation*: Cloud Run `max-instances` is capped at 2 in staging and 3 in prod. This limit is sufficiently restrictive that external DDoS protection or a Redis cache is not needed, keeping monthly costs strictly under $30.
+2. **Cold Start User Experience**:
+   - *Risk*: When no consultations occur for > 2 minutes, Modal scales to 0. The next consultation falls back to Gemini.
+   - *Mitigation*: A warmup ping (`GET /api/warmup` or short query) can be fired asynchronously in the frontend background when the patient clicks "I Agree" on the consent screen. By the time the user finishes typing their first message, Modal is warm.

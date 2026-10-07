@@ -1,0 +1,59 @@
+# ==============================================================================
+# Cloud Run Slim CPU Multi-Stage Dockerfile for MedGemma Consultation Gateway
+# Stage 1: Build React 19 Frontend SPA with Vite
+# Stage 2: Production ASGI Gateway (CPU-only, Non-Root, No CUDA/llama.cpp compilation)
+# ==============================================================================
+
+# --- Stage 1: Build Frontend SPA ---
+FROM node:22-bookworm-slim AS frontend-builder
+WORKDIR /app/frontend
+
+COPY frontend/package*.json ./
+RUN npm ci || npm install
+
+COPY frontend/ ./
+RUN npm run build
+
+# --- Stage 2: Production ASGI Service (Python 3.10 Slim) ---
+FROM python:3.10-slim-bookworm AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PORT=8080 \
+    LOG_LEVEL=INFO
+
+WORKDIR /app
+
+# Install security certificates & curl for healthcheck, create unprivileged user
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 appgroup \
+    && useradd -u 10001 -g appgroup -m -s /bin/bash appuser
+
+# Install Python dependencies (exclude llama-cpp-python for slim CPU deployment)
+COPY backend/requirements.txt ./backend/
+RUN grep -v "llama-cpp-python" ./backend/requirements.txt > ./backend/requirements.cloudrun.txt && \
+    pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r ./backend/requirements.cloudrun.txt
+
+# Copy built frontend SPA assets from Stage 1
+COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+
+# Copy backend application source
+COPY backend/main.py ./backend/
+
+# Secure file permissions for unprivileged user
+RUN chown -R appuser:appgroup /app
+
+USER appuser
+
+EXPOSE 8080
+
+# Cloud Run Container Health Check
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:${PORT:-8080}/healthz || exit 1
+
+# Production ASGI server entrypoint
+CMD exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} --timeout-keep-alive 65 --timeout-graceful-shutdown 30

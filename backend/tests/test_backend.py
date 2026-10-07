@@ -520,6 +520,76 @@ def test_gemini_spend_budget_circuit_breaker():
     """Verify check_gemini_spend_budget returns True under limit."""
     assert check_gemini_spend_budget() is True
 
+def test_modal_failure_injection_fallback_to_gemini(monkeypatch):
+    """
+    Failure Injection: When Modal endpoint is down or times out (503/timeout),
+    backend must smoothly degrade to Gemini Cloud fallback without 500 error.
+    """
+    monkeypatch.setenv("MODAL_LLM_URL", "http://127.0.0.1:59999/v1/chat/completions")
+    monkeypatch.setenv("MODAL_TIMEOUT_SEC", "0.5")
+
+    async def mock_gemini_call(prompt, user_content, **kwargs):
+        if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
+            return "MEDICAL"
+        return "Ringkasan klinis fallback dari Gemini cloud."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_gemini_call)
+
+    payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Saya sering mual di pagi hari trimester 1."}
+        ]
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["role"] == "ai"
+    assert data["meta"]["provider"] == "gemini_fallback"
+    assert len(data["content"]) > 0
+
+def test_modal_inference_success(monkeypatch):
+    """Verify successful Modal response sets provider to modal_medgemma."""
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock-workspace--medgemma-inference-serve.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    async def mock_gemini_gatekeeper(prompt, user_content, **kwargs):
+        return "MEDICAL"
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_gemini_gatekeeper)
+
+    class MockHttpxResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "Fakta klinis dari MedGemma GPU di Modal."}}
+                ]
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, url, **kwargs):
+            assert "mock-token-xyz" in kwargs.get("headers", {}).get("Authorization", "")
+            return MockHttpxResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+
+    payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Perut kembung pada kehamilan 10 minggu."}
+        ]
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["meta"]["provider"] == "modal_medgemma"
+
+
 
 
 
