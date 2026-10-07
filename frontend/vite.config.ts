@@ -1,33 +1,57 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, path.resolve(__dirname, '../secrets'), '');
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, path.resolve(__dirname, '..'), '');
+  const backendPort = env.PORT || '8000';
+  const backendUrl = env.BACKEND_URL || `http://127.0.0.1:${backendPort}`;
+
   return {
     plugins: [react(), tailwindcss()],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-      'process.env.GEMINI_MODEL': JSON.stringify(env.GEMINI_MODEL || 'gemini-3.1-flash-lite-preview'),
-    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom'],
+            'vendor-motion': ['motion'],
+            'vendor-icons': ['lucide-react'],
+          },
+        },
+      },
+    },
     server: {
+      port: 3000,
+      host: '0.0.0.0',
       allowedHosts: true,
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
-        '/api/lmstudio': {
-          target: 'http://localhost:1234',
+        '/api': {
+          target: backendUrl,
           changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/api\/lmstudio/, '')
+          secure: false,
+          configure: (proxy) => {
+            proxy.on('error', (err, _req, res) => {
+              console.warn(`\x1b[33m[Vite Proxy] Could not connect to backend at ${backendUrl}. Is the Python server running on port ${backendPort}?\x1b[0m`);
+            });
+          }
+        },
+        '/healthz': {
+          target: backendUrl,
+          changeOrigin: true,
+          secure: false,
+        },
+        '/ready': {
+          target: backendUrl,
+          changeOrigin: true,
+          secure: false,
         }
       }
     },

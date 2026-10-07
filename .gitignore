@@ -21,3 +21,6 @@ secrets/.env*
 # OS files & logs
 .DS_Store
 *.log
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,24 @@
+{
+  "short_name": "ArisMom",
+  "name": "ArisMom — Asisten Kehamilan Mommy",
+  "description": "Asisten konsultasi kesehatan kehamilan dan kandungan berbasis AI bersama dr. Kemas Anhar, SpOG, MARS di Klinik Arissa.",
+  "icons": [
+    {
+      "src": "/arismomlogo-512.webp",
+      "type": "image/webp",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/arismomlogo.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#ffffff",
+  "theme_color": "#faf5f6",
+  "display": "standalone",
+  "orientation": "portrait"
+}

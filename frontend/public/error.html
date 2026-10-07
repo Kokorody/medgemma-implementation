@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Kendala Layanan • ArisMom AI - Klinik Arissa</title>
+  <link rel="icon" type="image/webp" href="/arismomlogo-512.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --brand-pink: #a25c6c;
+      --brand-pink-dark: #8c4756;
+      --brand-indigo: #2d3d4f;
+      --brand-bg: #faf5f6;
+      --text-primary: #1a242f;
+      --text-secondary: #8c7c7f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(180deg, #faf5f6 0%, #ffffff 40%, #ffffff 100%);
+      color: var(--text-primary);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      max-width: 600px;
+      margin: 0 auto;
+      width: 100%;
+      padding: 10px 16px;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(233, 207, 211, 0.4);
+      border-radius: 20px;
+      box-shadow: 0 4px 16px rgba(162, 92, 108, 0.05);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand img {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      object-contain: contain;
+    }
+    .brand-title {
+      font-family: 'Outfit', sans-serif;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--brand-indigo);
+      line-height: 1.2;
+    }
+    .brand-sub {
+      font-size: 10px;
+      color: var(--brand-pink);
+      font-weight: 700;
+    }
+    .main-card {
+      max-width: 520px;
+      margin: 32px auto;
+      text-align: center;
+      background: #ffffff;
+      border: 1px solid rgba(233, 207, 211, 0.5);
+      border-radius: 28px;
+      padding: 32px 24px;
+      box-shadow: 0 16px 36px rgba(162, 92, 108, 0.08);
+      width: 100%;
+    }
+    .icon-badge {
+      width: 80px;
+      height: 80px;
+      border-radius: 24px;
+      background: #faf5f6;
+      border: 1px solid rgba(233, 207, 211, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 16px;
+      font-size: 36px;
+    }
+    .error-code {
+      font-family: 'Outfit', sans-serif;
+      font-size: 44px;
+      font-weight: 800;
+      color: var(--brand-indigo);
+      line-height: 1;
+      margin-bottom: 8px;
+    }
+    .error-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+    }
+    .error-desc {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px 20px;
+      border-radius: 18px;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      min-height: 50px;
+      transition: all 0.2s ease;
+      border: none;
+    }
+    .btn-primary {
+      background: var(--brand-pink);
+      color: #ffffff;
+      box-shadow: 0 8px 16px rgba(162, 92, 108, 0.2);
+    }
+    .btn-primary:hover { background: var(--brand-pink-dark); }
+    .btn-wa {
+      background: #10b981;
+      color: #ffffff;
+    }
+    .btn-wa:hover { background: #059669; }
+    .emergency {
+      margin-top: 20px;
+      padding: 12px 16px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      text-align: left;
+    }
+    .emergency-text {
+      font-size: 11px;
+      color: #991b1b;
+      font-weight: 600;
+    }
+    .btn-igd {
+      background: #dc2626;
+      color: #ffffff;
+      padding: 6px 12px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .footer {
+      text-align: center;
+      font-size: 11px;
+      color: var(--text-secondary);
+      padding: 16px 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="/arismomlogo-512.webp" alt="ArisMom Logo">
+      <div>
+        <div class="brand-title">ArisMom AI</div>
+        <div class="brand-sub">Klinik Arissa • dr. Kemas Anhar SpOG</div>
+      </div>
+    </div>
+    <a href="/" class="btn" style="min-height: auto; padding: 6px 12px; background: #faf5f6; color: var(--brand-pink); border-radius: 12px;">Beranda</a>
+  </header>
+
+  <main class="main-card">
+    <div class="icon-badge">🩺</div>
+    <div class="error-code">4xx / 5xx</div>
+    <h1 class="error-title">Kendala Akses Konsultasi</h1>
+    <p class="error-desc">
+      Halaman yang Mommy akses sedang mengalami kendala sementara atau tautan telah berpindah. Rekam medis Mommy tetap aman dan terlindungi.
+    </p>
+
+    <div class="actions">
+      <button class="btn btn-primary" onclick="window.location.reload()">
+        Muat Ulang Halaman
+      </button>
+      <a href="https://wa.me/6281271168112?text=Halo%20Admin%20Klinik%20Arissa%2C%20saya%20mengalami%20kendala%20saat%20akses%20web%20konsultasi%20ArisMom.%20Mohon%20info%20jadwal%20dokter." target="_blank" rel="noopener noreferrer" class="btn btn-wa">
+        Hubungi WhatsApp Klinik Arissa
+      </a>
+    </div>
+
+    <div class="emergency">
+      <div class="emergency-text">
+        Gejala darurat (pendarahan/nyeri akut)?
+      </div>
+      <a href="tel:119" class="btn-igd">IGD 119</a>
+    </div>
+  </main>
+
+  <footer class="footer">
+    Klinik Utama Arissa • Jl. Silaberanti No. 410, Palembang
+  </footer>
+</body>
+</html>

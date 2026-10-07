@@ -6,9 +6,13 @@
   ],
   "scripts": {
     "dev": "npm run dev -w frontend",
+    "dev:backend": "python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000",
     "build": "npm run build -w frontend",
     "preview": "npm run preview -w frontend",
     "lint": "npm run lint -w frontend",
-    "dev:backend": "python -m uvicorn backend.main:app --reload --port 8080"
+    "start": "python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+  },
+  "dependencies": {
+    "openai": "^7.5.0"
   }
 }

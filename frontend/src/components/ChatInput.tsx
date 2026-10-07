@@ -1,45 +1,146 @@
-import React, { useState, useRef } from 'react';
-import { Send, Plus, Paperclip } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { Send, Camera, Mic, MicOff, Paperclip, X, Loader2 } from 'lucide-react';
+import { optimizeImageFile, formatBytes } from '../utils/imageOptimizer';
 
 interface ChatInputProps {
   onSendMessage: (message: string, hasImage: boolean, imageData?: string, mimeType?: string) => void;
   isLoading: boolean;
   allowImageUpload: boolean;
+  externalText?: string;
+  onTextChange?: (text: string) => void;
 }
 
-export default function ChatInput({ onSendMessage, isLoading, allowImageUpload }: ChatInputProps) {
+/**
+ * Checks whether the Web Speech API is available in the current browser.
+ */
+function isSpeechRecognitionAvailable(): boolean {
+  return !!(
+    (window as any).SpeechRecognition ||
+    (window as any).webkitSpeechRecognition
+  );
+}
+
+export default function ChatInput({
+  onSendMessage,
+  isLoading,
+  allowImageUpload,
+  externalText,
+  onTextChange
+}: ChatInputProps) {
   const [text, setText] = useState('');
   const [hasImage, setHasImage] = useState(false);
   const [imageData, setImageData] = useState<string | undefined>(undefined);
   const [mimeType, setMimeType] = useState<string | undefined>(undefined);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const [compressionInfo, setCompressionInfo] = useState<string | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [speechSupported] = useState(() => isSpeechRecognitionAvailable());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Sync externalText (from smart action chips) into local text
+  useEffect(() => {
+    if (externalText !== undefined && externalText !== '') {
+      setText(externalText);
+      textareaRef.current?.focus();
+    }
+  }, [externalText]);
+
+  // ── Web Speech API Setup ──
+  useEffect(() => {
+    if (!speechSupported) return;
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'id-ID';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    recognition.onresult = (event: any) => {
+      let finalTranscript = '';
+      let interimTranscript = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += transcript;
+        } else {
+          interimTranscript += transcript;
+        }
+      }
+      if (finalTranscript) {
+        setText(prev => {
+          const updated = prev + finalTranscript;
+          onTextChange?.(updated);
+          return updated;
+        });
+      }
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognition.onerror = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+
+    return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch {}
+      }
+    };
+  }, [speechSupported, onTextChange]);
+
+  const toggleVoice = useCallback(() => {
+    if (!recognitionRef.current) return;
+    if (isListening) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+    } else {
+      try {
+        recognitionRef.current.start();
+        setIsListening(true);
+      } catch {
+        setIsListening(false);
+      }
+    }
+  }, [isListening]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!text.trim() && !hasImage) || isLoading) return;
-    
+    if ((!text.trim() && !hasImage) || isLoading || isCompressing) return;
+
     onSendMessage(text, hasImage, imageData, mimeType);
     setText('');
-    setHasImage(false); // Reset image after send
+    onTextChange?.('');
+    setHasImage(false);
     setImageData(undefined);
     setMimeType(undefined);
+    setCompressionInfo(null);
     if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      fileInputRef.current.value = '';
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
-      setHasImage(true);
-      setMimeType(file.type);
-      
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64String = reader.result as string;
-        setImageData(base64String);
-      };
-      reader.readAsDataURL(file);
+      setIsCompressing(true);
+      try {
+        const optimized = await optimizeImageFile(file, 1280, 0.82);
+        setHasImage(true);
+        setMimeType(optimized.mimeType);
+        setImageData(optimized.base64);
+        setCompressionInfo(`${formatBytes(optimized.compressedSize)}`);
+      } catch (err) {
+        console.error("Chat image optimization error:", err);
+      } finally {
+        setIsCompressing(false);
+      }
     }
   };
 
@@ -51,70 +152,119 @@ export default function ChatInput({ onSendMessage, isLoading, allowImageUpload }
     setHasImage(false);
     setImageData(undefined);
     setMimeType(undefined);
+    setCompressionInfo(null);
     if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      fileInputRef.current.value = '';
     }
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        handleSubmit(e);
+      e.preventDefault();
+      handleSubmit(e);
     }
   };
 
   return (
-    <div className="bg-[#FDFCFB] border-t border-[#E8E4E1] p-6 lg:p-8 shrink-0 relative z-20">
+    <div className="bg-white/70 backdrop-blur-xl border-t border-brand-pink-200/15 p-3 sm:p-4 pb-[max(env(safe-area-inset-bottom,12px),12px)] shrink-0 relative z-20">
+
+      {/* Uploaded Image Preview Pill */}
       {hasImage && (
-        <div className="max-w-4xl mx-auto mb-4 flex items-center gap-2">
-            <div className="bg-[#E9EFEE] text-[#5A7D7C] text-[12px] font-medium px-4 py-2.5 rounded-sm flex items-center gap-2 border border-[#E8E4E1] shadow-sm transition-all animate-in slide-in-from-bottom-2 duration-300">
-               <Paperclip className="w-3.5 h-3.5" />
-               Gambar siap di-upload
-               <button type="button" onClick={removeImage} className="ml-2 text-[#8C9A93] hover:text-[#334139] hover:bg-[#D1CEC9] rounded-full w-4 h-4 flex items-center justify-center font-bold transition-colors">&times;</button>
-            </div>
+        <div className="max-w-3xl mx-auto mb-3 flex items-center gap-2 animate-fadeIn">
+          <div className="bg-brand-pink-50 text-brand-pink-700 text-xs font-bold px-3.5 py-2.5 rounded-2xl flex items-center gap-2 border border-brand-pink-200/30 shadow-soft-md">
+            <Paperclip className="w-3.5 h-3.5 text-brand-pink-500" />
+            <span>USG Terpilih {compressionInfo ? `(${compressionInfo})` : ''}</span>
+            <button
+              type="button"
+              onClick={removeImage}
+              className="ml-1 text-brand-pink-400 hover:text-red-500 hover:bg-red-50 rounded-full w-5 h-5 flex items-center justify-center transition-colors cursor-pointer"
+              title="Hapus gambar"
+              aria-label="Hapus gambar USG"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       )}
-      <form onSubmit={handleSubmit} className="w-full max-w-4xl mx-auto flex items-end sm:items-center gap-2 sm:gap-4 relative">
-        <input 
-            type="file" 
-            accept="image/*" 
-            className="hidden" 
-            ref={fileInputRef}
-            onChange={handleImageUpload}
+
+      {/* Compressing Indicator */}
+      {isCompressing && (
+        <div className="max-w-3xl mx-auto mb-2 flex items-center gap-2 text-xs text-brand-pink-600 font-semibold animate-fadeIn">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>Mengompres gambar untuk mempercepat pengiriman...</span>
+        </div>
+      )}
+
+      {/* Pill-Shaped Input Bar */}
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-3xl mx-auto flex items-center gap-1.5 bg-white border border-brand-pink-200/20 rounded-full p-1.5 sm:p-2 pl-2 sm:pl-3 focus-within:border-brand-pink-500/40 focus-within:ring-4 focus-within:ring-brand-pink-500/8 transition-all shadow-soft-lg"
+      >
+        <input
+          type="file"
+          accept="image/*"
+          className="hidden"
+          ref={fileInputRef}
+          onChange={handleImageUpload}
         />
-        
+
+        {/* Camera / Gallery Icon (Left) */}
         {allowImageUpload && (
-            <button
-                type="button"
-                onClick={triggerFileUpload}
-                disabled={isLoading}
-                className="p-3 text-[#5A7D7C] hover:bg-[#F2F1EF] transition-colors disabled:opacity-50 flex items-center justify-center shrink-0 rounded-full mb-1 sm:mb-0"
-                title="Upload USG / Gambar Medis"
-            >
-                <Paperclip className="w-6 h-6" />
-                <span className="sr-only">Upload USG / Gambar Medis</span>
-            </button>
+          <button
+            type="button"
+            onClick={triggerFileUpload}
+            disabled={isLoading}
+            className="tap-target p-2.5 sm:p-3 text-brand-pink-400 hover:text-brand-pink-600 hover:bg-brand-pink-50 transition-all disabled:opacity-40 flex items-center justify-center shrink-0 rounded-full cursor-pointer focus-ring"
+            title="Unggah USG / Gambar Medis"
+            aria-label="Unggah gambar USG"
+          >
+            <Camera className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
+          </button>
         )}
 
-        <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder="Tanya seputar keluhan, jadwal, atau kesehatanmu..."
+        {/* Voice Input Icon (Left) */}
+        {speechSupported && (
+          <button
+            type="button"
+            onClick={toggleVoice}
             disabled={isLoading}
-            rows={1}
-            className="flex-1 bg-transparent border-b border-[#D1CEC9] py-3 text-[16px] font-sans text-[#334139] placeholder-[#8C9A93] focus:outline-none focus:border-[#5A7D7C] transition-all resize-none overflow-hidden"
-            style={{ minHeight: '52px', maxHeight: '120px' }}
+            className={`tap-target p-2.5 sm:p-3 transition-all disabled:opacity-40 flex items-center justify-center shrink-0 rounded-full cursor-pointer focus-ring ${
+              isListening
+                ? 'text-white bg-brand-pink-600 shadow-btn-rose animate-breathe'
+                : 'text-brand-pink-400 hover:text-brand-pink-600 hover:bg-brand-pink-50'
+            }`}
+            title={isListening ? 'Berhenti mendengarkan' : 'Bicara untuk mengetik'}
+            aria-label={isListening ? 'Berhenti mendengarkan' : 'Mulai input suara'}
+          >
+            {isListening ? (
+              <MicOff className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
+            ) : (
+              <Mic className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
+            )}
+          </button>
+        )}
+
+        {/* Text Input */}
+        <textarea
+          ref={textareaRef}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={isListening ? 'Mendengarkan...' : 'Tanyakan keluhan Mommy...'}
+          disabled={isLoading}
+          rows={1}
+          className="flex-1 bg-transparent py-3 sm:py-3.5 px-2 text-[15px] sm:text-base font-sans text-text-primary placeholder-text-secondary/60 focus:outline-none transition-all resize-none overflow-y-auto max-h-[100px] leading-relaxed"
         />
 
+        {/* Circular Send Button (Right) */}
         <button
           type="submit"
           disabled={(!text.trim() && !hasImage) || isLoading}
-          className="bg-[#334139] text-white px-6 sm:px-8 py-3 rounded-sm uppercase text-xs tracking-widest font-bold hover:bg-[#45544C] disabled:opacity-70 disabled:hover:bg-[#334139] active:scale-95 transition-all flex items-center justify-center shrink-0 h-[52px] mb-1 sm:mb-0"
+          className="w-11 h-11 sm:w-12 sm:h-12 bg-brand-pink-600 text-white rounded-full flex items-center justify-center shrink-0 shadow-btn-rose hover:bg-brand-pink-700 disabled:opacity-35 disabled:shadow-none disabled:hover:bg-brand-pink-600 transition-all press-feedback cursor-pointer focus-ring hover:scale-105"
           title="Kirim pesan"
+          aria-label="Kirim pesan"
         >
-          <span className="hidden sm:inline">Kirim</span>
-          <Send className="w-4 h-4 sm:hidden" />
+          <Send className="w-4.5 h-4.5" />
         </button>
       </form>
     </div>
