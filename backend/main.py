@@ -833,11 +833,13 @@ async def call_gemini(
 # Core API Endpoints
 # -------------------------------------------------------------------
 @app.get("/healthz", response_model=Dict[str, str])
+@app.get("/api/healthz", response_model=Dict[str, str])
 def liveness_check():
     """Liveness probe for Cloud Run / Kubernetes."""
     return {"status": "ok"}
 
 @app.get("/ready", response_model=HealthResponse)
+@app.get("/api/ready", response_model=HealthResponse)
 def readiness_check():
     """Readiness probe indicating if the service and models are operational."""
     return HealthResponse(
@@ -861,6 +863,7 @@ def purge_session_privacy(request: Request):
     }
 
 @app.get("/api/clinic-config")
+@app.get("/api/clinic/config")
 def get_clinic_config():
     """Returns single source of truth for clinic operational configuration and realtime open status."""
     return {
@@ -925,23 +928,27 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
     session_data = None
     if chat_req.sessionToken:
         session_data = verify_session_token(chat_req.sessionToken)
-        if session_data:
-            # Check 30-minute inactivity timeout under UU PDP
-            if time.time() - session_data.get("iat", 0) > SESSION_INACTIVITY_TIMEOUT_SEC:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Sesi akses dibatasi demi kepatuhan UU PDP (Inactivity Timeout). Silakan mulai sesi baru."
-                )
-            # Check session turn cap
-            if session_data.get("cnt", 1) >= 30:
-                new_tok = create_session_token(session_data.get("sid", now_ts), session_data.get("cnt", 1))
-                return ChatResponse(
-                    id=now_ts,
-                    role="system_limit",
-                    content="Anda telah mencapai batas maksimum percakapan untuk sesi ini. Untuk konsultasi lebih lanjut, silakan hubungi klinik kami.",
-                    timestamp=now_iso,
-                    sessionToken=new_tok
-                )
+        if not session_data:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Token sesi tidak valid atau telah dirusak (HMAC Signature Mismatch)."
+            )
+        # Check 30-minute inactivity timeout under UU PDP
+        if time.time() - session_data.get("iat", 0) > SESSION_INACTIVITY_TIMEOUT_SEC:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sesi akses dibatasi demi kepatuhan UU PDP (Inactivity Timeout). Silakan mulai sesi baru."
+            )
+        # Check session turn cap
+        if session_data.get("cnt", 1) >= 30:
+            new_tok = create_session_token(session_data.get("sid", now_ts), session_data.get("cnt", 1))
+            return ChatResponse(
+                id=now_ts,
+                role="system_limit",
+                content="Anda telah mencapai batas maksimum percakapan untuk sesi ini. Untuk konsultasi lebih lanjut, silakan hubungi klinik kami.",
+                timestamp=now_iso,
+                sessionToken=new_tok
+            )
     
     current_cnt = (session_data.get("cnt", 1) + 1) if session_data else len(chat_req.chatHistory)
     current_sid = session_data.get("sid", now_ts) if session_data else now_ts

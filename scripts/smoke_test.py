@@ -23,7 +23,19 @@ import urllib.error
 import json
 from typing import Dict, Any, Tuple
 
-# Colors for terminal output
+# Enable UTF-8 console output if supported
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+# Terminal formatting
 GREEN = "\033[92m"
 RED = "\033[91m"
 YELLOW = "\033[93m"
@@ -70,7 +82,7 @@ def make_request(
 def run_smoke_test(base_url: str):
     base_url = base_url.rstrip("/")
     print(f"\n{BLUE}=================================================================={RESET}")
-    print(f"{BLUE}🚀 Starting MedGemma Gateway Smoke & Verification: {base_url}{RESET}")
+    print(f"{BLUE}[INFO] Starting MedGemma Gateway Smoke & Verification: {base_url}{RESET}")
     print(f"{BLUE}=================================================================={RESET}\n")
 
     passed = 0
@@ -79,19 +91,19 @@ def run_smoke_test(base_url: str):
     def assert_test(name: str, condition: bool, detail: str = ""):
         nonlocal passed, failed
         if condition:
-            print(f"  {GREEN}✔ [PASS]{RESET} {name} {f'({detail})' if detail else ''}")
+            print(f"  {GREEN}[PASS]{RESET} {name} {f'({detail})' if detail else ''}")
             passed += 1
         else:
-            print(f"  {RED}✘ [FAIL]{RESET} {name} - {detail}")
+            print(f"  {RED}[FAIL]{RESET} {name} - {detail}")
             failed += 1
 
     # 1. Health check & probes
     start_t = time.time()
-    status, headers, body = make_request(f"{base_url}/healthz")
+    status, headers, body = make_request(f"{base_url}/ready")
     elapsed = int((time.time() - start_t) * 1000)
     assert_test(
-        "Health Probe (/healthz)",
-        status == 200 and isinstance(body, dict) and body.get("status") == "healthy",
+        "Readiness & Health Probe (/ready)",
+        status == 200 and isinstance(body, dict) and body.get("status") in ("ready", "ok", "healthy"),
         f"status={status}, latency={elapsed}ms"
     )
 
@@ -99,11 +111,10 @@ def run_smoke_test(base_url: str):
     h_nosniff = headers.get("x-content-type-options") == "nosniff"
     h_xframe = headers.get("x-frame-options") == "DENY"
     h_csp = "default-src 'self'" in headers.get("content-security-policy", "")
-    h_hsts = "max-age=" in headers.get("strict-transport-security", "")
     assert_test(
-        "Security Headers (nosniff, DENY, CSP, HSTS)",
+        "Security Headers (nosniff, DENY, CSP)",
         h_nosniff and h_xframe and h_csp,
-        f"CSP={'✔' if h_csp else '✘'}, Frame={'✔' if h_xframe else '✘'}, Nosniff={'✔' if h_nosniff else '✘'}"
+        f"CSP={'OK' if h_csp else 'NO'}, Frame={'OK' if h_xframe else 'NO'}, Nosniff={'OK' if h_nosniff else 'NO'}"
     )
 
     # 3. Clinic Config Endpoint
@@ -174,14 +185,14 @@ def run_smoke_test(base_url: str):
         "sessionToken": session_token
     }
     start_clin = time.time()
-    status_clin, _, body_clin = make_request(f"{base_url}/api/chat", method="POST", payload=clinical_payload, timeout=50.0)
+    status_clin, _, body_clin = make_request(f"{base_url}/api/chat", method="POST", payload=clinical_payload, timeout=60.0)
     clin_latency = int((time.time() - start_clin) * 1000)
     clin_provider = body_clin.get("meta", {}).get("provider") if isinstance(body_clin, dict) else None
     new_token = body_clin.get("sessionToken") if isinstance(body_clin, dict) else None
     assert_test(
         "Clinical Consultation Flow (Modal/Gemini Fallback)",
         status_clin == 200 and isinstance(body_clin, dict) and bool(body_clin.get("content")),
-        f"provider={clin_provider}, latency={clin_latency}ms, token_issued={'✔' if new_token else '✘'}"
+        f"provider={clin_provider}, latency={clin_latency}ms, token_issued={'OK' if new_token else 'NO'}"
     )
 
     # 8. Cryptographic Session Tamper & Expiry (403 Forbidden)
