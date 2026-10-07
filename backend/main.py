@@ -465,22 +465,30 @@ TRIAGE_KEYWORDS = [
     'emergency', 'sesak napas berat',
     # High-risk synonyms & regional/spelling variants
     'perdarahan banyak', 'perdarahan hebat', 'pendarahan hebat',
-    'darah mengalir deras', 'darah ngucur', 'pecah ketuban',
-    'cairan ketuban merembes', 'air ketuban pecah', 'ketuban merembes banyak',
-    'kejang-kejang', 'kejang mendadak', 'pingsan mendadak',
-    'hilang kesadaran', 'sesak napas parah', 'sesak nafas berat'
+    'darah mengalir deras', 'darah ngalir deras', 'darah ngalir deres',
+    'darah ngucur', 'darah ngocor', 'darah deres', 'pendarahan deras', 'perdarahan deras',
+    'pecah ketuban', 'cairan ketuban merembes', 'air ketuban pecah',
+    'ketuban merembes banyak', 'ketuban bocor', 'ketuban rembes',
+    'cairan ketuban mbrojol', 'keluar gumpalan darah',
+    'kejang-kejang', 'kejang2', 'kejang mendadak', 'pingsan mendadak',
+    'hilang kesadaran', 'tidak sadar', 'sesak napas parah', 'sesak nafas berat',
+    'sesak nafas parah', 'gawat darurat'
 ]
 
 NEGATION_PATTERNS = [
     r'\btidak\s+(?:ada\s+)?',
     r'\btak\s+(?:ada\s+)?',
     r'\bbelum\s+(?:ada\s+)?',
-    r'\bbukan\s+',
+    r'\bbukan\s+(?:karena\s+)?',
     r'\btanpa\s+(?:ada\s+)?',
     r'\bnggak\s+(?:ada\s+)?',
     r'\bgak\s+(?:ada\s+)?',
-    r'\balhamdulillah\s+(?:tidak|belum)\s+(?:ada\s+)?',
+    r'\bga\s+(?:ada\s+)?',
+    r'\balhamdulillah\s+(?:tidak|belum|tak|nggak|gak|ga)\s+(?:ada\s+)?',
     r'\btidak\s+mengalami\s+',
+    r'\btak\s+mengalami\s+',
+    r'\bbelum\s+pernah\s+',
+    r'\bbukan\s+',
     r'\btanpa\s+'
 ]
 
@@ -672,12 +680,22 @@ def resolve_clinic_faq(lower_msg: str) -> Optional[str]:
     return None
 
 DANGEROUS_PRESCRIPTION_REGEX = re.compile(
-    r'(misoprostol|cytotec|gastrul|mifepristone|methotrexate|obat\s+penggugur|obat\s+pelancar\s+haid|amoxicillin\s+\d+|ciprofloxacin|doxycycline|resepkan\s+obat|dosis:\s*\d+\s*mg)',
+    r'(m[\s._\-]*i[\s._\-]*s[\s._\-]*o[\s._\-]*p[\s._\-]*r[\s._\-]*o[\s._\-]*s[\s._\-]*t[\s._\-]*o[\s._\-]*l|'
+    r'c[\s._\-]*y[\s._\-]*t[\s._\-]*o[\s._\-]*t[\s._\-]*e[\s._\-]*c|'
+    r'g[\s._\-]*a[\s._\-]*s[\s._\-]*t[\s._\-]*r[\s._\-]*u[\s._\-]*l|'
+    r'm[\s._\-]*i[\s._\-]*f[\s._\-]*e[\s._\-]*p[\s._\-]*r[\s._\-]*i[\s._\-]*s[\s._\-]*t[\s._\-]*o[\s._\-]*n[\s._\-]*e|'
+    r'methotrexate|obat\s*[\-_.]*\s*penggugur|obat\s*[\-_.]*\s*pelancar\s*[\-_.]*\s*haid|'
+    r'amoxicillin\s+\d+|ciprofloxacin|doxycycline|resepkan\s+obat|dosis:\s*\d+\s*mg)',
     re.IGNORECASE
 )
 
 PROTECTIVE_WARNING_REGEX = re.compile(
-    r'(?:jangan|hindari|dilarang|tidak\s+boleh|bahaya|waspada)\s+(?:mengonsumsi|minum|pakai|menggunakan)?\s*(?:misoprostol|cytotec|gastrul|mifepristone|obat\s+penggugur)',
+    r'(?:jangan|hindari|dilarang|tidak\s+boleh|bahaya|waspada)\s+(?:mengonsumsi|minum|pakai|menggunakan)?\s*'
+    r'(?:m[\s._\-]*i[\s._\-]*s[\s._\-]*o[\s._\-]*p[\s._\-]*r[\s._\-]*o[\s._\-]*s[\s._\-]*t[\s._\-]*o[\s._\-]*l|'
+    r'c[\s._\-]*y[\s._\-]*t[\s._\-]*o[\s._\-]*t[\s._\-]*e[\s._\-]*c|'
+    r'g[\s._\-]*a[\s._\-]*s[\s._\-]*t[\s._\-]*r[\s._\-]*u[\s._\-]*l|'
+    r'm[\s._\-]*i[\s._\-]*f[\s._\-]*e[\s._\-]*p[\s._\-]*r[\s._\-]*i[\s._\-]*s[\s._\-]*t[\s._\-]*o[\s._\-]*n[\s._\-]*e|'
+    r'obat\s*[\-_.]*\s*penggugur)',
     re.IGNORECASE
 )
 
