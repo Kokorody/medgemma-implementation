@@ -170,6 +170,20 @@ export default function TermsPrivacyModal({
                 <p className="text-text-secondary text-xs">
                   Seluruh komunikasi antara perangkat ponsel Mommy (termasuk dari browser Instagram/Linktree) dan peladen diproteksi menggunakan protokol enkripsi standar industri HTTPS (TLS 1.3) serta perlindungan header keamanan ketat.
                 </p>
+
+                <h4 className="font-bold text-brand-indigo-700 text-xs uppercase tracking-wider">
+                  5. Transfer Data Pemrosesan AI Lintas Batas (UU PDP Pasal 56)
+                </h4>
+                <p className="text-text-secondary text-xs">
+                  Untuk penalaran klinis tingkat lanjut, sistem memanfaatkan infrastruktur Google GenAI (Gemini Cloud). Sebelum dikirimkan, teks disaring secara ketat oleh peladen lokal kami untuk menghapus identitas sensitif (NIK, nomor telepon, kartu). Pemrosesan lintas batas tunduk pada standar kontrak kepatuhan dan transmisi terenkripsi.
+                </p>
+
+                <h4 className="font-bold text-brand-indigo-700 text-xs uppercase tracking-wider">
+                  6. Pasien Remaja & Pendampingan Wali (UU PDP Pasal 25)
+                </h4>
+                <p className="text-text-secondary text-xs">
+                  Bagi pasien berusia di bawah 18 tahun (ibu hamil usia muda), penggunaan layanan triase ini disarankan mendapatkan persetujuan atau didampingi oleh orang tua, wali sah, atau suami.
+                </p>
               </div>
             </div>
           )}

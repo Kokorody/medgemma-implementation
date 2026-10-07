@@ -26,21 +26,19 @@ function highlightMedicalTerms(text: string): React.ReactNode[] {
     'diabetes', 'hypertension', 'fetal', 'amniotic',
   ];
 
-  // Build a regex pattern — match whole words, case-insensitive
+  const termsSet = new Set(medicalTerms.map(t => t.toLowerCase()));
   const escapedTerms = medicalTerms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = new RegExp(`(${escapedTerms.join('|')})`, 'gi');
 
   const parts = text.split(pattern);
   return parts.map((part, index) => {
-    if (pattern.test(part)) {
+    if (termsSet.has(part.toLowerCase())) {
       return (
         <span key={index} className="font-bold text-brand-indigo-500">
           {part}
         </span>
       );
     }
-    // Reset lastIndex because of global flag
-    pattern.lastIndex = 0;
     return part;
   });
 }

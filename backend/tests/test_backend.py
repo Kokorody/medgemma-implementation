@@ -13,7 +13,13 @@ from backend.main import (
     resolve_clinic_faq,
     get_real_client_ip,
     PatientContextModel,
-    ChatMessageModel
+    ChatMessageModel,
+    evaluate_emergency_triage,
+    create_session_token,
+    verify_session_token,
+    enforce_safety_guardrails,
+    is_clinic_open_now,
+    check_gemini_spend_budget
 )
 
 client = TestClient(app)
@@ -352,6 +358,167 @@ def test_spa_browser_route_404_serves_html():
     response = client.get("/broken-link-from-instagram")
     assert response.status_code == 200
     assert "<!doctype html>" in response.text.lower()
+
+
+# -------------------------------------------------------------------
+# Phase 3 Hardening & Governance Tests
+# -------------------------------------------------------------------
+
+def test_emergency_triage_negation_awareness():
+    """Verify negative statements do not trigger false emergency alarms, while positive statements do."""
+    # 1. Negated phrases -> Non-emergency
+    negated_statements = [
+        "Alhamdulillah tidak ada pendarahan banyak hari ini dok.",
+        "Saat ini belum ada ketuban pecah kok.",
+        "Saya tidak mengalami sesak napas berat.",
+        "Kemarin sempat flek sedikit, tapi hari ini tanpa pendarahan hebat."
+    ]
+    for text in negated_statements:
+        assert not evaluate_emergency_triage(text), f"Expected '{text}' to NOT trigger emergency triage."
+
+    # 2. Positive emergency phrases -> Emergency
+    positive_statements = [
+        "Aduh dokter, pendarahan banyak sekali dan keluar gumpalan!",
+        "Tolong, cairan ketuban pecah dan rembes terus!",
+        "Ibu hamil pingsan mendadak di kamar mandi!",
+        "Perut kram hebat sekali tidak tertahankan"
+    ]
+    for text in positive_statements:
+        assert evaluate_emergency_triage(text), f"Expected '{text}' to trigger emergency triage."
+
+def test_emergency_triage_high_risk_csection():
+    """Verify late pregnancy with prior C-section and abdominal scar pain escalates to emergency."""
+    high_risk_context = PatientContextModel(
+        name="Ny. Dewi",
+        age=32,
+        isPregnant=True,
+        childCount=2,
+        historyOfCSection=True,
+        chiefComplaint="Mual biasa"
+    )
+    # Severe abdominal/scar pain triggers escalation
+    assert evaluate_emergency_triage("Perut sakit dan terasa nyeri bekas sc", high_risk_context) is True
+    # Negated does not trigger
+    assert evaluate_emergency_triage("Tidak ada nyeri bekas sc hari ini", high_risk_context) is False
+
+def test_emergency_triage_multi_turn_history():
+    """Verify previous emergency statement in chat history persists triage evaluation."""
+    history = [
+        ChatMessageModel(role="user", content="Dokter tolong, pendarahan hebat dari tadi pagi"),
+        ChatMessageModel(role="ai", content="Mohon segera periksa ke IGD terdekat.")
+    ]
+    # Follow-up short message does not drop the acute red flag
+    assert evaluate_emergency_triage("Iya dok terima kasih", None, history) is True
+
+def test_clinical_symptom_precedence_over_faq(monkeypatch):
+    """Verify medical symptoms suppress FAQ schedule fast-path and route to clinical triage."""
+    async def mock_gemini(*args, **kwargs):
+        return "Ini analisis medis awal untuk keluhan kram dan flek."
+    monkeypatch.setattr("backend.main.call_gemini", mock_gemini)
+
+    payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Perut kram dan ada flek cokelat, jadwal buka praktik dokter hari ini jam berapa?"
+            }
+        ]
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    # Must NOT be the deterministic FAQ response
+    assert data["meta"]["provider"] != "faq_deterministic"
+
+def test_protective_drug_warning_preserved():
+    """Verify protective pharmacological advice is preserved while dangerous prescriptions are sanitized."""
+    protective = "Hindari dan jangan minum misoprostol atau cytotec tanpa instruksi dokter spesialis kandungan karena sangat berbahaya bagi janin."
+    result = enforce_safety_guardrails(protective)
+    assert "misoprostol" in result
+    assert "cytotec" in result
+    assert "[pemberian obat keras" not in result
+
+def test_indonesian_abortifacient_redaction():
+    """Verify Indonesian abortifacient trade names (Gastrul, Cytotec, Mifepristone) are redacted."""
+    unsafe = "Mommy bisa minum gastrul dan mifepristone untuk melancarkan haid."
+    sanitized = enforce_safety_guardrails(unsafe)
+    assert "gastrul" not in sanitized.lower()
+    assert "mifepristone" not in sanitized.lower()
+    assert "[pemberian obat keras" in sanitized
+
+def test_lmstudio_proxy_endpoint_disabled_by_default():
+    """Verify unauthenticated /api/lmstudio/v1/chat/completions route returns 404 by default."""
+    response = client.post("/api/lmstudio/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 404
+    assert "tidak terdaftar" in response.text.lower() or "tidak ditemukan" in response.text.lower()
+
+def test_hmac_session_token_validation_and_turn_cap():
+    """Verify HMAC token issuance, verification, and turn cap enforcement."""
+    token = create_session_token("test-session-123", turn_count=5)
+    verified = verify_session_token(token)
+    assert verified is not None
+    assert verified["sid"] == "test-session-123"
+    assert verified["cnt"] == 5
+
+    # Tampered token fails verification
+    tampered = token[:-4] + "abcd"
+    assert verify_session_token(tampered) is None
+
+    # Cap reached (>= 30 turns) returns system_limit
+    cap_token = create_session_token("test-session-cap", turn_count=30)
+    payload = {
+        "sessionToken": cap_token,
+        "chatHistory": [{"role": "user", "content": "Halo dokter"}]
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["role"] == "system_limit"
+    assert "batas maksimum percakapan" in data["content"]
+
+def test_hmac_session_inactivity_timeout_403(monkeypatch):
+    """Verify 30-minute inactivity timeout under UU PDP raises HTTP 403."""
+    import time
+    # Issue a token with timestamp 35 minutes in the past
+    past_time = int(time.time()) - 2100
+    from backend.main import SESSION_SECRET_KEY
+    import json, base64, hmac, hashlib
+    payload_bytes = json.dumps({"sid": "expired-sid", "iat": past_time, "cnt": 2}, separators=(',', ':')).encode('utf-8')
+    sig = hmac.new(SESSION_SECRET_KEY.encode('utf-8'), payload_bytes, hashlib.sha256).hexdigest()
+    expired_token = f"{base64.urlsafe_b64encode(payload_bytes).decode('utf-8')}.{sig}"
+
+    req_payload = {
+        "sessionToken": expired_token,
+        "chatHistory": [{"role": "user", "content": "Halo dokter"}]
+    }
+    response = client.post("/api/chat", json=req_payload)
+    assert response.status_code == 403
+    assert "Inactivity Timeout" in response.text
+
+def test_clinic_config_endpoint_and_realtime_status():
+    """Verify /api/clinic-config returns single source of truth clinic metadata and realtime status."""
+    response = client.get("/api/clinic-config")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["clinicName"] == "Klinik Arissa"
+    assert "dr. Kemas Anhar" in data["doctorName"]
+    assert "6281273933399" in data["whatsappNumber"]
+    assert "currentStatus" in data
+    assert "isOpen" in data["currentStatus"]
+    assert isinstance(data["currentStatus"]["isOpen"], bool)
+    assert "message" in data["currentStatus"]
+
+def test_bpjs_kesehatan_pii_masking():
+    """Verify 13-digit BPJS Kesehatan card numbers are masked for UU PDP compliance."""
+    text = "Nomor BPJS saya 0001234567890 tolong dicatat ya sus."
+    masked = mask_sensitive_pii(text)
+    assert "0001234567890" not in masked
+    assert "[BPJS_DIRAHASIAKAN]" in masked
+
+def test_gemini_spend_budget_circuit_breaker():
+    """Verify check_gemini_spend_budget returns True under limit."""
+    assert check_gemini_spend_budget() is True
+
 
 
 

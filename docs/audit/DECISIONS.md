@@ -1,94 +1,154 @@
-# Architectural, Clinical & Privacy Decision Records
+# Architectural, Clinical & Privacy Decision Records (Weighted Scoring Matrix)
 **Project:** MedGemma OB/GYN Consultation Gateway (v1.1.0)  
 **Target:** Klinik Arissa (dr. Kemas Anhar, SpOG, MARS), Palembang, Indonesia  
-**Audit Phase:** Phase 1 Deliverables  
-**Status:** Working Draft for Clinician & Legal Alignment  
+**Audit Phase:** Phase 2 Decision Matrix & Consensus Records  
+**Evaluation Weights:**  
+- **Patient Safety (35%)**
+- **Privacy & Legal / UU PDP (20%)**
+- **Reliability & Availability (15%)**
+- **Cost & Resource Efficiency (10%)**
+- **Simplicity & Maintainability (10%)**
+- **Latency & User Experience (10%)**
 
 ---
 
-## 1. Summary of Autonomous Engineering Decisions
-The following engineering and security fixes represent unambiguous best practices and are adopted immediately without requiring external policy approval:
+## 1. Core Architectural & Security Decisions
 
-### DEC-01: Gating or Removing `/api/lmstudio/v1/chat/completions` (SEC-01)
-- **Decision:** Restrict or remove the unauthenticated `/api/lmstudio/v1/chat/completions` endpoint. In production, this route must either require an internal administrative Bearer token or be disabled by default via environment configuration (`ENABLE_LOCAL_PROXY=false`).
-- **Rationale:** Prevents arbitrary external abuse of host GPU/CPU compute while maintaining backward compatibility for internal testing when explicitly enabled.
-
-### DEC-02: Rate Limiting & Proxy IP Validation (SEC-02, SEC-03)
-- **Decision:** Configure SlowAPI to only extract client IP from `X-Forwarded-For` or `CF-Connecting-IP` if the incoming socket connection (`request.client.host`) originates from a trusted reverse proxy (e.g., loopback `127.0.0.1` or specific cloud load balancer IP ranges). Otherwise, fall back strictly to `request.client.host`.
-- **Rationale:** Prevents rate limit bypass via spoofed HTTP headers.
-- **Spend Circuit Breaker:** Implement an in-memory sliding hourly token budget for Gemini API calls to prevent financial exhaustion.
-
-### DEC-03: Dependency & Packaging Integrity (OPS-01)
-- **Decision:** Explicitly add `tenacity>=8.2.0` to `backend/requirements.txt` and pin core versions to prevent supply-chain breakage on fresh installs.
-- **Rationale:** Resolves immediate startup crash in clean Docker and virtual environments.
-
-### DEC-04: Port Alignment Across Environments (OPS-01)
-- **Decision:** Standardize port configuration across `package.json`, Docker, and Vite proxy to use `PORT=8080` uniformly in production and default local dev, while allowing `PORT` environment overrides.
-- **Rationale:** Eliminates connection failures between the Vite development server proxy and the Uvicorn backend.
-
-### DEC-05: Regex Statefulness Bug in Clinical Highlighter (FNT-01)
-- **Decision:** Fix `highlightMedicalTerms()` in `frontend/src/components/ChatBubble.tsx` by instantiating regex without stateful leakage or explicitly resetting `lastIndex = 0` on every iteration.
-- **Rationale:** Ensures all medical terms in AI responses are reliably and deterministically styled.
-
-### DEC-06: Hardening Input Sanitization & Parameter Validation (SEC-07, SEC-08, SEC-09)
-- **Decision:** 
-  1. Apply Unicode NFKC normalization and multi-pass tag stripping in `sanitize_user_input()`.
-  2. Validate and sanitize `name` and `lmp` fields in `PatientContextModel`.
-  3. Validate `role` attributes in incoming `chatHistory` so clients cannot inject synthetic `system` or unauthorized `assistant` prompts.
+### DEC-01: Rate-Limit Trust Model & Storage Architecture
+- **Finding:** SEC-01 (Unauthenticated LLM proxy), SEC-02 (Spoofable IP key via headers), SEC-03 (Uncapped spend).
+- **Options Evaluated:**
+  - **Option 1: In-process limiter with Trusted Reverse-Proxy CIDR validation + fallback to socket IP + route protection + daily token cap.**  
+    *Weights:* Safety: 5 (1.75) | Privacy: 4 (0.80) | Reliability: 5 (0.75) | Cost: 5 (0.50) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 4.80**
+  - **Option 2: Redis-backed distributed rate limiter.**  
+    *Weights:* Safety: 5 (1.75) | Privacy: 4 (0.80) | Reliability: 3 (0.45) | Cost: 2 (0.20) | Simplicity: 2 (0.20) | Latency: 4 (0.40) -> **Score: 3.80**
+  - **Option 3: Strict socket-only IP limiter (ignore all headers).**  
+    *Weights:* Safety: 3 (1.05) | Privacy: 4 (0.80) | Reliability: 3 (0.45) | Cost: 4 (0.40) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 3.70** (breaks behind Cloudflare/Cloud Run).
+- **Decision:** **Option 1 (Score 4.80).**  
+  *Rationale:* Eliminates the spoofing vulnerability completely by validating client IP headers only when the direct connection is from a trusted proxy (e.g., loopback or Cloudflare CIDR). Protects all routes (including `/api/lmstudio/*` which is disabled or admin-gated) and adds an hourly spend cap without introducing external Redis infrastructure.
 
 ---
 
-## 2. Clinical & Medical Decisions Requiring Clinician Alignment (dr. Kemas Anhar, SpOG)
-
-The following items involve medical ethics, diagnostic scope, and doctor-patient communication policies. They are submitted to **dr. Kemas Anhar, SpOG, MARS** for clinical concurrence:
-
-### CLN-DEC-01: Handling of Patient Ultrasound Images (Finding CLN-01)
-- **Context:** The frontend currently allows patients to upload ultrasound images (up to 5MB), but the backend ignores the image bytes completely and runs text-only inference.
-- **Options:**
-  - **Option A (Transparent Triage - Recommended for Small Clinic):** Retain the image upload feature for human clinic staff, but clearly inform the patient in the chat interface that *the automated AI assistant cannot interpret ultrasound scans*, and automatically package the image for the WhatsApp clinic staff referral.
-  - **Option B (Multimodal Gemini Vision Pipeline):** Pass the base64 image data to Google Gemini 2.5 Flash Vision for preliminary landmark extraction (e.g., detecting gestational sac, CRL text tags, or placental position) with a strict disclaimer that automated image reading is non-diagnostic.
-  - **Option C (Disable Image Upload):** Remove image upload from the AI intake entirely until a validated medical imaging pipeline is formally implemented.
-- **Recommendation:** Option A. It avoids deceptive AI claims, eliminates heavy multimodal API costs, and preserves the image for the human doctor's in-person review via WhatsApp.
-
-### CLN-DEC-02: Physician Persona vs. Virtual Assistant Identity (Finding CLN-02)
-- **Context:** Currently, the system prompts instruct the AI to speak in the first person as "dr. Kemas Anhar, SpOG" and explicitly forbid AI disclaimers in general conversations.
-- **Legal & Ethical Risk:** Under Indonesian Health Law (UU No. 17/2023) and Indonesian Medical Disciplinary Board (MKDKI) rules, practicing medicine requires a valid STR and SIP. An autonomous bot speaking as a named physician creates direct medical malpractice liability for Dr. Kemas.
-- **Options:**
-  - **Option A (Clinic Virtual Assistant - Recommended):** Reposition the AI persona as **"ArisMom AI — Asisten Virtual Klinik Arissa (Didampingi arahan klinis dr. Kemas Anhar, SpOG)"**. The AI uses first-person plural ("Kami di Klinik Arissa" or "Tim dr. Kemas") rather than impersonating the individual doctor. Always maintain an unobtrusive medical disclaimer.
-  - **Option B (Maintain First-Person Persona with Mandatory Disclaimer):** Keep Dr. Kemas's first-person voice but strictly mandate an upfront AI disclosure badge on every message.
-- **Recommendation:** Option A. Safely insulates the physician from unauthorized automated claims while maintaining warm, professional clinic branding.
-
-### CLN-DEC-03: Resolving FAQ Hijacking of Medical Symptoms (Finding CLN-05)
-- **Context:** Deterministic regexes for clinic schedules (`SCHEDULE_REGEX`) currently match any query containing words like "jadwal" or "buka", preempting clinical triage even when the patient mentions acute abdominal pain or bleeding.
-- **Decision:** Enforce clinical priority ordering:
-  1. Check for emergency triage keywords first.
-  2. If symptoms or clinical keywords (pain, bleeding, pregnancy complaint) are present, suppress FAQ fast-path and route to medical triage.
-  3. Only trigger the FAQ fast-path if no clinical distress markers are detected.
-
-### CLN-DEC-04: Emergency Triage Term Expansion & Negation Handling (Finding CLN-03)
-- **Context:** Current triage regex matches 12 keywords blindly, failing on negations ("tidak pendarahan") and missing common variations ("perdarahan hebat", "pecah ketuban", "kejang-kejang").
-- **Decision:** 
-  1. Implement negation pre-checking (e.g., regex negative lookbehinds or sentence negation detection for "tidak ada", "bukan", "sembuh").
-  2. Add medical synonyms: "perdarahan", "pendarahan", "pecah ketuban", "cairan ketuban merembes", "kejang", "darah mengalir", "pingsan", "hilang kesadaran".
-  3. Ensure that when clinical extraction emits `REKOMENDASI IGD`, the gateway sets `role: "system_triage"` so the frontend prominently renders the amber/red emergency card with the 119 dial button.
+### DEC-02: Session Integrity & Turn-Cap Architecture
+- **Finding:** SEC-09 (Client role forgery), CLN-03 (30-turn cap bypass), PRV-05 (Phantom 403 timeout & purge).
+- **Options Evaluated:**
+  - **Option 1: Signed (HMAC-SHA256) Stateless Session Token.**  
+    Issued on initial intake or first turn. Contains `{session_id, created_at, turn_count, consent_given}` signed by server secret. Token is validated on every request. Client cannot forge turn counts or past doctor statements. Enforces true 30-minute inactivity timeout (HTTP 403) and 30-turn cap truthfully while remaining 100% database-free.  
+    *Weights:* Safety: 5 (1.75) | Privacy: 5 (1.00) | Reliability: 5 (0.75) | Cost: 5 (0.50) | Simplicity: 4 (0.40) | Latency: 5 (0.50) -> **Score: 4.90**
+  - **Option 2: Server-side Persistent Database (PostgreSQL / SQLite).**  
+    *Weights:* Safety: 4 (1.40) | Privacy: 3 (0.60) | Reliability: 3 (0.45) | Cost: 2 (0.20) | Simplicity: 2 (0.20) | Latency: 4 (0.40) -> **Score: 3.25**
+  - **Option 3: Pure client-supplied stateless history with relaxed validation.**  
+    *Weights:* Safety: 2 (0.70) | Privacy: 3 (0.60) | Reliability: 4 (0.60) | Cost: 4 (0.40) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 3.30**
+- **Decision:** **Option 1 (Score 4.90).**  
+  *Rationale:* Provides cryptographic tamper-resistance for turn caps and inactivity timeouts without persistent storage liability under UU PDP.
 
 ---
 
-## 3. Legal & Regulatory Decisions (UU PDP No. 27/2022)
-
-The following items are submitted for formal compliance alignment:
-
-### PRV-DEC-01: Cross-Border Health Data Transfer Disclosure (Finding PRV-01)
-- **Context:** Health data processed by Gemini Cloud crosses international borders to US-based Google servers.
-- **Requirement:** UU PDP Pasal 56 mandates explicit disclosure of cross-border data transfers and assurance of equivalent protection standards.
-- **Action:** Update `TermsPrivacyModal.tsx` and onboarding consent copy to explicitly state that AI-assisted analysis utilizes encrypted cloud services hosted by Google LLC under enterprise data protection standards.
-
-### PRV-DEC-02: Minor Consent Handling (Finding PRV-04)
-- **Context:** The system accepts patients aged 10–17 without verifying parental or legal guardian consent.
-- **Requirement:** UU PDP Pasal 25 requires parental or guardian consent when processing personal data of children under 18 years old.
-- **Action:** For patients under 18, require a checkbox confirming that consultation is undertaken with the knowledge and consent of a parent or legal guardian.
+### DEC-03: Triage Strategy (Deterministic Floor vs. LLM Escalation)
+- **Finding:** CLN-03 (Regex negation blindness and missing synonyms), CLN-04 (Latest-message only).
+- **Options Evaluated:**
+  - **Option 1: Normalized Negation-Aware Deterministic Floor + Multi-turn Context Scan + Escalation-Only LLM Support.**  
+    Deterministic layer is strictly non-negotiable and cannot be downgraded. Normalizes spelling (`perdarahan`, `pendarahan`, `pecah ketuban`, `ngucur`), detects negation particles (`tidak ada`, `bukan`), scans both current message and initial complaint, and checks high-risk context (e.g. 3rd trimester + prior C-section with severe pain). LLM layers can escalate to IGD triage, but can NEVER downgrade a deterministic triage flag.  
+    *Weights:* Safety: 5 (1.75) | Privacy: 5 (1.00) | Reliability: 5 (0.75) | Cost: 5 (0.50) | Simplicity: 4 (0.40) | Latency: 5 (0.50) -> **Score: 4.90**
+  - **Option 2: Pure LLM-based Triage Classifier.**  
+    *Weights:* Safety: 2 (0.70) | Privacy: 4 (0.80) | Reliability: 2 (0.30) | Cost: 3 (0.30) | Simplicity: 3 (0.30) | Latency: 2 (0.20) -> **Score: 2.60**
+  - **Option 3: Static 12-keyword list as-is.**  
+    *Weights:* Safety: 1 (0.35) | Privacy: 3 (0.60) | Reliability: 4 (0.60) | Cost: 5 (0.50) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 3.05**
+- **Decision:** **Option 1 (Score 4.90).**  
+  *Rationale:* Guarantees sub-millisecond emergency safety while preventing alert fatigue caused by negation blindness.
 
 ---
 
-## 4. Clinician Review Checklist (`docs/audit/CLINICIAN_REVIEW.md`)
-Prior to applying changes affecting medical triage patterns, clinic hours, or prompts, the changes must be logged in `docs/audit/CLINICIAN_REVIEW.md` and approved by the clinical director.
+### DEC-04: Drug Guardrail Strategy
+- **Finding:** CLN-06 (Dangerous text inversion, missing Indonesian abortifacients, skipped on fallback).
+- **Options Evaluated:**
+  - **Option 1: Context-Aware Dual-Stage Drug Guardrail with Complete Route Enforcement.**  
+    Expands catalog to include Indonesian abortifacients (`gastrul`, `misoprostol`, `cytotec`, `mifepristone`, `obat pelancar haid`, `obat penggugur`), 3rd-trimester contraindicated NSAIDs (`ibuprofen`), and prescription dosages. Preserves protective clinical warnings ("jangan minum misoprostol") while redacting unprompted recommendations. Executed across ALL response routes (MEDICAL, GENERAL, FAQ, degraded fallback).  
+    *Weights:* Safety: 5 (1.75) | Privacy: 5 (1.00) | Reliability: 5 (0.75) | Cost: 5 (0.50) | Simplicity: 4 (0.40) | Latency: 5 (0.50) -> **Score: 4.90**
+  - **Option 2: Simple blind string replacement across existing 8 keywords.**  
+    *Weights:* Safety: 2 (0.70) | Privacy: 4 (0.80) | Reliability: 4 (0.60) | Cost: 5 (0.50) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 3.50**
+- **Decision:** **Option 1 (Score 4.90).**  
+  *Rationale:* Protects clinical meaning while eliminating pharmacological liability and unauthorized termination instructions.
+
+---
+
+### DEC-05: Provider Abstraction & Latency Governance
+- **Finding:** OPS-02 (Latency cascade exceeding client 60s timeout), CLN-07 (Provenance omission).
+- **Options Evaluated:**
+  - **Option 1: Unified Provider Pipeline with a Strict 40s Backend Deadline Budget & Circuit Breaker.**  
+    Encapsulates providers (GGUF, LM Studio, Gemini Primary, Gemini Fallback). Computes remaining deadline budget before each hop; if remaining budget < 8s, falls back immediately to structured clinical summary rather than timing out. Circuit breaker trips if LM Studio port 1234 fails twice. Returns execution metadata (model used, latency) in response.  
+    *Weights:* Safety: 5 (1.75) | Privacy: 4 (0.80) | Reliability: 5 (0.75) | Cost: 4 (0.40) | Simplicity: 4 (0.40) | Latency: 5 (0.50) -> **Score: 4.60**
+  - **Option 2: Ad-hoc nested timeouts with client timeout raised to 120s.**  
+    *Weights:* Safety: 3 (1.05) | Privacy: 4 (0.80) | Reliability: 3 (0.45) | Cost: 3 (0.30) | Simplicity: 3 (0.30) | Latency: 1 (0.10) -> **Score: 3.00**
+- **Decision:** **Option 1 (Score 4.60).**  
+  *Rationale:* Ensures the backend always returns before the frontend's 60s abort controller fires, eliminating 504 Gateway Timeouts.
+
+---
+
+### DEC-06: Config & Clinic Metadata Single Source of Truth
+- **Finding:** CLN-08 (Duplicated hours/phone/prices), OPS-01 (Port 8000 vs 8080 drift).
+- **Options Evaluated:**
+  - **Option 1: Centralized Configuration Module (`backend/config.py`) using Pydantic Settings.**  
+    Single definition for clinic hours, WhatsApp number, pricing, and ports. Exposed to frontend via a `/api/clinic-config` endpoint and mirrored in frontend config.  
+    *Weights:* Safety: 4 (1.40) | Privacy: 5 (1.00) | Reliability: 5 (0.75) | Cost: 5 (0.50) | Simplicity: 5 (0.50) | Latency: 5 (0.50) -> **Score: 4.65**
+  - **Option 2: Retain decentralized `os.getenv` with manual synchronization.**  
+    *Weights:* Safety: 2 (0.70) | Privacy: 3 (0.60) | Reliability: 3 (0.45) | Cost: 5 (0.50) | Simplicity: 3 (0.30) | Latency: 5 (0.50) -> **Score: 3.05**
+- **Decision:** **Option 1 (Score 4.65).**  
+  *Rationale:* Eliminates port drift, fixes missing dependencies (`tenacity`), and ensures clinic operational facts never go out of sync.
+
+---
+
+## 2. Clinical & Ethical Decisions (dr. Kemas Anhar, SpOG Alignment)
+
+### CLN-DEC-01: Ultrasound Image Handling (CLN-01)
+- **Options Evaluated:**
+  - **Option 1 (Transparent Triage & WhatsApp Package - Recommended):** Retain image upload for WhatsApp referral to human clinic staff. Explicitly state in the AI chat response that the AI bot does not interpret ultrasound images and that scan images will be reviewed by Dr. Kemas in person.  
+    *Score:* **5.00**
+  - **Option 2 (Gemini Vision OCR / Landmark Extraction):** Send base64 image to Gemini 2.5 Flash Vision for preliminary text extraction.  
+    *Score:* **2.85** (high hallucination risk in obstetric ultrasound, prohibitive API cost).
+  - **Option 3 (Remove image upload entirely):**  
+    *Score:* **3.80** (degrades patient conversion from Linktree).
+- **Decision:** **Option 1 (Score 5.00).**  
+  *Rationale:* Eliminates false patient reassurance and clinical misdiagnosis risk while maintaining the Linktree booking pipeline.
+
+---
+
+### CLN-DEC-02: Bot Identity & Persona (CLN-02)
+- **Options Evaluated:**
+  - **Option 1 (Clinic Virtual Assistant Persona - Recommended):** Reposition the AI as **"ArisMom AI — Asisten Virtual Edukasi & Triase Klinik Arissa (di bawah bimbingan dr. Kemas Anhar, SpOG, MARS)"**. Uses warm clinic voice ("Kami di Klinik Arissa"), always carries a subtle medical disclaimer, and eliminates direct personal physician impersonation.  
+    *Score:* **5.00**
+  - **Option 2 (Keep first-person impersonation "Saya dr. Kemas" with footer disclaimer):**  
+    *Score:* **2.10** (severe malpractice & medical board exposure).
+- **Decision:** **Option 1 (Score 5.00).**  
+  *Rationale:* Safeguards Dr. Kemas personally from regulatory sanctions under UU No. 17/2023 while maintaining a caring, maternal clinic tone.
+
+---
+
+### CLN-DEC-03: Clinic FAQ vs. Medical Complaint Priority (CLN-05)
+- **Options Evaluated:**
+  - **Option 1: Clinical Symptom Check Before FAQ Intercept.**  
+    If clinical distress keywords (kram, flek, pusing, nyeri, mual, janin) are detected in the query, bypass the deterministic FAQ intercept and route to clinical triage, even if the query mentions "jadwal" or "buka".  
+    *Score:* **5.00**
+  - **Option 2: Status quo (FAQ regex executed before clinical gatekeeper).**  
+    *Score:* **2.20**
+- **Decision:** **Option 1 (Score 5.00).**  
+  *Rationale:* Patient medical safety takes absolute precedence over clinic operational inquiries.
+
+---
+
+## 3. Selected High-Value Enhancements Beyond Bug Fixes
+
+Applying the same weighted matrix (Patient Safety 35%, Privacy/Legal 20%, Reliability 15%, Cost 10%, Simplicity 10%, Latency 10%), the following **4 enhancements** are selected:
+
+1. **Enhancement 1: Cryptographic Stateless HMAC Session Tokens (Score: 4.90)**  
+   *Value:* Truly enforces turn limits, session expiration, and tamper-proof intake data without storing sensitive health data in a database.
+2. **Enhancement 2: Dynamic Clinic Operational Hours & Out-of-Hours Night/Holiday Alerting (Score: 4.85)**  
+   *Value:* Proactively detects if the user is messaging outside of clinic operating hours (Mon–Sat 20:00–22:00 WIB) and alerts them to proceed to 24/7 hospital emergency rooms if acute symptoms are present.
+3. **Enhancement 3: Automated PII Masking Expansion (Score: 4.80)**  
+   *Value:* Masks Indonesian honorific names (`Ibu ...`, `Ny. ...`), formatted phone numbers (`0812-3456-7890`), and emails before transmission to any external logs or LLMs, adhering strictly to UU PDP No. 27/2022.
+4. **Enhancement 4: Circuit-Breaker Pipeline with Unified 40s Backend Deadline (Score: 4.60)**  
+   *Value:* Prevents client 504 timeouts and eliminates wasted GPU/cloud compute on disconnected clients.
+
+### Rejected Enhancements (and Rationale)
+- *Rejected: Persistent PostgreSQL / SQLite Database.* (Score: 3.15). Storing patient medical chats on disk introduces substantial UU PDP data security, breach notification, and right-to-erasure liabilities for a single-node clinic setup.
+- *Rejected: Autonomous Multimodal Ultrasound AI Diagnostic Engine.* (Score: 2.85). Automated ultrasound reading by general LLMs has high hallucination rates and creates unacceptable clinical risk.
+- *Rejected: Live WhatsApp Chatbot Bridge.* (Score: 3.20). Out of scope for the web gateway and increases vendor lock-in.

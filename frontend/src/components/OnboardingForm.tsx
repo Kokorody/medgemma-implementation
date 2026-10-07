@@ -269,6 +269,12 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
                   />
                 </div>
                 {errors.age && <p className="text-red-500 text-xs mt-2 flex items-center gap-1.5 font-semibold"><ShieldAlert className="w-3.5 h-3.5" /> {errors.age}</p>}
+                {typeof age === 'number' && age > 0 && age < 18 && (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200/50 mt-2 flex items-start gap-1.5 font-medium leading-relaxed">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    Pasien di bawah 18 tahun disarankan didampingi atau diketahui oleh orang tua/wali/suami tercinta (UU PDP Pasal 25).
+                  </p>
+                )}
               </div>
 
               {/* Informed Consent Checkbox (UU PDP No. 27/2022) */}
