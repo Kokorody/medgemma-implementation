@@ -177,6 +177,7 @@ def test_chat_endpoint_graceful_degradation(monkeypatch):
         raise Exception("503 UNAVAILABLE - Spikes in demand")
 
     monkeypatch.setattr("backend.main.call_gemini", mock_failed_gemini)
+    monkeypatch.setenv("LOCAL_LLM_URL", "")
 
     payload = {
         "chatHistory": [

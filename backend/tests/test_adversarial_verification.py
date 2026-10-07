@@ -347,6 +347,7 @@ def test_failure_injection_gemini_503_and_429(monkeypatch):
         raise Exception("503 Service Unavailable: High upstream inference load")
 
     monkeypatch.setattr("backend.main.call_gemini", mock_exhausted_gemini)
+    monkeypatch.setenv("LOCAL_LLM_URL", "")
 
     payload = {
         "chatHistory": [
