@@ -13,7 +13,7 @@ graph TD
         
         subgraph CloudRun["Cloud Run Service (medgemma-staging / medgemma-prod)"]
             SPA["React 19 SPA<br/>(Vite, Static Assets)"]
-            FastAPI["FastAPI Gateway (backend/main.py)<br/>• Non-root container (appuser)<br/>• SlowAPI IP Limiter (20/min)<br/>• HMAC Session Validator<br/>• Clinical Red-Flag Triage<br/>• PII De-identification"]
+            FastAPI["FastAPI Gateway (backend/main.py)<br/>• Non-root container (appuser)<br/>• SlowAPI IP Limiter (20/min)<br/>• HMAC Session Validator<br/>• Clinical Red-Flag Triage<br/>• PII De-identification<br/>• Multi-Tier Modality Router"]
         end
         
         SM["GCP Secret Manager<br/>• GEMINI_API_KEY<br/>• SESSION_SECRET_KEY<br/>• MODAL_API_KEY<br/>• MODAL_LLM_URL"]
@@ -21,20 +21,20 @@ graph TD
     end
     
     subgraph ModalCloud["Modal.com (Serverless GPU)"]
-        vLLM["MedGemma-1.5-4b-it on NVIDIA L4 (24GB VRAM)<br/>• vLLM OpenAI-compatible Server<br/>• Scale-to-zero (cooldown: 120s)<br/>• Bearer Token Authentication<br/>• Zero Prompt/Completion Logging"]
+        vLLM["MedGemma-1.5-4b-it on NVIDIA L4 (24GB VRAM)<br/>• vLLM OpenAI-compatible Server<br/>• Scale-to-zero (cooldown: 300s)<br/>• Bearer Token Authentication<br/>• Zero Prompt/Completion Logging"]
         Volume[("Modal Persistent Volume<br/>medgemma-cache (8.01 GiB)")]
     end
     
     subgraph GoogleAI["Google Gemini API"]
-        Gemini["Gemini 2.5 Flash / Gemini 3.8 Flash<br/>• Gatekeeper Classifier (2.5 Flash)<br/>• Single-Pass Direct Medical & Refiner (3.8 Flash)<br/>• Automatic Multi-Model Fallback<br/>• 500 calls/hr spend breaker"]
+        Gemini["Gemini 3.5 Flash Lite / Gemini 3.8 Flash<br/>• Gatekeeper Classifier & Refiner (3.5 Flash Lite)<br/>• Single-Pass Direct Medical (3.8 Flash)<br/>• Automatic Multi-Model Cloud Failover<br/>• 500 calls/hr spend breaker"]
     end
 
     User -->|HTTPS| GFE
     GFE --> CloudRun
     CloudRun -->|Read on startup| SM
-    FastAPI -->|Pathway B: Bearer Auth / 20s budget| vLLM
+    FastAPI -->|Non-USG Clinical Images: Bearer Auth / 30s budget| vLLM
     vLLM --> Volume
-    FastAPI -->|Pathway C: Fallback / 15s budget| Gemini
+    FastAPI -->|Direct Medical Text & Fallback: 15s budget| Gemini
     FastAPI -->|Gatekeeper & Refiner| Gemini
 ```
 
@@ -43,7 +43,7 @@ graph TD
 ## 2. Cost Analysis & Budget Forecast ($30/Month Hard Cap)
 
 ### Pricing Assumptions
-1. **Modal NVIDIA L4 GPU**: $0.80/hour ($0.000222/second). Idle = $0.00. Scaledown window = 120 seconds.
+1. **Modal NVIDIA L4 GPU**: $0.80/hour ($0.000222/second). Idle = $0.00. Scaledown window = 300 seconds (5 minutes).
 2. **GCP Cloud Run (CPU: 1 vCPU, 512MiB RAM, Jakarta `asia-southeast2`)**: 
    - Free tier includes 2,000,000 requests and 360,000 vCPU-seconds per month.
    - Idle (`min-instances=0`) = $0.00.
@@ -59,7 +59,7 @@ graph TD
 | **GCP Cloud Run** | **$0.00** (min-instances=0) | **$0.00** (fully within free tier) | **$0.85** (~60,000 requests) |
 | **GCP Secret Manager** | **$0.36** | **$0.36** | **$0.36** |
 | **GCP Artifact Registry**| **$0.02** | **$0.02** | **$0.05** |
-| **Gemini API** | **$0.00** | **$0.80** (Gatekeeper + cold fallbacks) | **$2.20** (Spend breaker limits to 120/hr) |
+| **Gemini API** | **$0.00** | **$0.80** (Gatekeeper + direct medical / fallbacks) | **$2.20** (Spend breaker limits to 500/hr) |
 | **Total Estimated Cost** | **~$0.38 / month** | **~$19.68 / month** | **~$31.96 / month** (Capped at $30) |
 
 ---
@@ -100,8 +100,8 @@ Or on Linux/macOS:
    ```
 5. Provisions GCP Secret Manager secrets (`GEMINI_API_KEY`, `SESSION_SECRET_KEY`, `MODAL_API_KEY`).
 6. Deploys `medgemma-staging` to Cloud Run in `asia-southeast2` with:
-   - `min-instances=0`, `max-instances=2`, `concurrency=80`, `timeout=65s`, `memory=512Mi`, `cpu=1`.
-7. Executes `python scripts/smoke_test.py --url <STAGING_URL>` to verify clinical safety, triage, and inference endpoints.
+   - `min-instances=0`, `max-instances=2`, `concurrency=80`, `timeout=120s`, `memory=512Mi`, `cpu=1`.
+7. Executes `python scripts/smoke_test.py --url <STAGING_URL>` to verify clinical safety, triage, and inference endpoints (10 live smoke tests).
 
 ---
 
@@ -159,7 +159,7 @@ All credentials are encrypted and stored in **Google Cloud Secret Manager** and 
 ### 1. Spending Guardrails
 - **GCP Budget Alert**: Configured for $30/month with alert triggers at 50% ($15), 90% ($27), and 100% ($30).
 - **Modal Workspace Spend Limit**: Enforced at $30/month directly in the Modal account dashboard.
-- **In-Memory Gemini Breaker**: Hard cap of 120 calls/hour in `backend/main.py` prevents cascading API spend.
+- **In-Memory Gemini Breaker**: Hard cap of 500 calls/hour in `backend/main.py:1063-1072` prevents cascading API spend.
 
 ### 2. Uptime Health Probes
 - **Liveness Probe**: `GET /healthz` (Verifies FastAPI process and HMAC session manager).

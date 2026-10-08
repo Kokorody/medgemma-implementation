@@ -38,8 +38,8 @@ CONTEXT_SIZE = int(os.getenv("CONTEXT_SIZE", "2048"))
 LLAMA_THREADS = int(os.getenv("LLAMA_THREADS", "4"))
 MAX_CONCURRENT_INFERENCES = int(os.getenv("MAX_CONCURRENT_INFERENCES", "2"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GATEKEEPER_MODEL = os.getenv("GATEKEEPER_MODEL", "gemini-2.5-flash")
-REFINER_MODEL = os.getenv("REFINER_MODEL", "gemini-3.8-flash")
+GATEKEEPER_MODEL = os.getenv("GATEKEEPER_MODEL", "gemini-3.5-flash-lite")
+REFINER_MODEL = os.getenv("REFINER_MODEL", "gemini-3.5-flash-lite")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")
 RATE_LIMIT_CHAT = os.getenv("RATE_LIMIT_CHAT", "20/minute")
@@ -941,7 +941,7 @@ async def classify_image_modality(
     chief_complaint: Optional[str] = None
 ) -> str:
     """
-    Evaluates image input using GATEKEEPER_MODEL (gemini-2.5-flash):
+    Evaluates image input using GATEKEEPER_MODEL (gemini-3.5-flash-lite):
     Returns 'USG', 'NON_USG_CLINICAL', or 'OTHER_NON_CLINICAL'.
     """
     classifier_text = f"<user_query>{user_text}</user_query>"
