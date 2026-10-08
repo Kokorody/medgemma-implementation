@@ -26,7 +26,7 @@ graph TD
     end
     
     subgraph GoogleAI["Google Gemini API"]
-        Gemini["Gemini 2.5 Flash / 2.0 Flash<br/>• Clinical Gatekeeper & Persona Refiner<br/>• Automatic Fallback if Modal Cold/Down<br/>• 120 calls/hr spend breaker"]
+        Gemini["Gemini 2.5 Flash / Gemini 3.8 Flash<br/>• Gatekeeper Classifier (2.5 Flash)<br/>• Single-Pass Direct Medical & Refiner (3.8 Flash)<br/>• Automatic Multi-Model Fallback<br/>• 500 calls/hr spend breaker"]
     end
 
     User -->|HTTPS| GFE

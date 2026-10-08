@@ -230,6 +230,27 @@ def run_smoke_test(base_url: str):
         f"status={status_stream}, sse={'OK' if is_sse else 'NO'}, stream_chunks={'OK' if has_tokens else 'NO'}"
     )
 
+    # 10. USG Image Consultation Redirection (dr. Kemas Anhar & Physical Clinic Booking)
+    usg_payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Hasil foto USG trimester 2 janin saya ini bagaimana ya dok?",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    status_usg, _, body_usg = make_request(f"{base_url}/api/chat", method="POST", payload=usg_payload, timeout=30.0)
+    usg_provider = body_usg.get("meta", {}).get("provider") if isinstance(body_usg, dict) else None
+    usg_content = body_usg.get("content", "") if isinstance(body_usg, dict) else ""
+    assert_test(
+        "USG Image Redirection to Klinik Arissa Physical Consultation",
+        status_usg == 200 and usg_provider == "usg_clinic_guidance" and ("dr. Kemas Anhar" in usg_content or "Klinik Arissa" in usg_content),
+        f"provider={usg_provider}, clinic_redirect={'OK' if 'Klinik Arissa' in usg_content else 'NO'}"
+    )
+
     # Summary
     print(f"\n{BLUE}=================================================================={RESET}")
     print(f"Smoke Test Results: {GREEN}{passed} Passed{RESET}, {RED if failed else GREEN}{failed} Failed{RESET}")

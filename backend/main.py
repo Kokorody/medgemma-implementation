@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 import logging
 import asyncio
 from typing import List, Optional, Union, Dict, Any
@@ -37,7 +38,9 @@ CONTEXT_SIZE = int(os.getenv("CONTEXT_SIZE", "2048"))
 LLAMA_THREADS = int(os.getenv("LLAMA_THREADS", "4"))
 MAX_CONCURRENT_INFERENCES = int(os.getenv("MAX_CONCURRENT_INFERENCES", "2"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GATEKEEPER_MODEL = os.getenv("GATEKEEPER_MODEL", "gemini-2.5-flash")
+REFINER_MODEL = os.getenv("REFINER_MODEL", "gemini-3.8-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")
 RATE_LIMIT_CHAT = os.getenv("RATE_LIMIT_CHAT", "20/minute")
 MAX_IMAGE_SIZE_MB = int(os.getenv("MAX_IMAGE_SIZE_MB", "5"))
@@ -492,6 +495,58 @@ CONSTRAINTS (ATURAN UTAMA - SANGAT PENTING):
 
 FORMAT: Teks chat WhatsApp kasual berbahasa Indonesia."""
 
+GEMINI_DIRECT_MEDICAL_PROMPT = """ROLE: Anda adalah ArisMom AI, asisten virtual edukasi klinis Klinik Arissa di bawah bimbingan dr. Kemas Anhar, SpOG, MARS (dokter spesialis obstetri dan ginekologi).
+
+SITUATION: Mommy menyampaikan pertanyaan atau keluhan medis tanpa melampirkan foto pemeriksaan. Berikan edukasi medis klinis menyeluruh dalam satu respons langsung (single-pass) menggunakan gaya percakapan chat WhatsApp yang ramah, hangat, dan suportif.
+
+PANDUAN & ATURAN KLINIS (MUTLAK):
+1. POV & Sapaan: Gunakan kata ganti "Tim kami di Klinik Arissa" atau "Berdasarkan panduan dr. Kemas". Sapa pasien dengan "Mommy" atau "Bu [Nama]" (maksimal 2x di awal dan akhir). Dilarang bahasa AI kaku seperti "Halo pengguna", "Anda", atau "Sebagai AI".
+2. Analisis & Edukasi Medis: Jelaskan kemungkinan penyebab keluhan secara objektif (faktor fisiologis, adaptasi hormonal kehamilan, atau diferensial ringan) dan berikan saran penanganan awal mandiri yang aman dan praktis (posisi istirahat, pola hidrasi, nutrisi porsi kecil tapi sering, dsb).
+3. Batasan Resep & Obat Keras: MUTLAK DILARANG MERESEPKAN OBAT KERAS, ANTIBIOTIK, OBAT HORMONAL KERAS, ATAU DOSIS OBAT SPESIFIK (seperti misoprostol, cytotec, gastrul, amoxicillin, dll). Hanya vitamin/suplemen kehamilan standar yang boleh diedukasikan. Dilarang memberikan instruksi terminasi kehamilan mandiri.
+4. Tanda Bahaya & Deteksi Darurat: Jika terdapat red flags / tanda bahaya darurat (perdarahan segar banyak, kram/nyeri hebat, ketuban merembes/pecah, kejang, tensi tinggi ekstrem, gerak janin menurun drastis): WAJIB awali atau sertakan instruksi tegas "REKOMENDASI IGD" dan arahkan segera ke fasilitas gawat darurat terdekat.
+5. Jadwal & Reservasi: JANGAN sertakan info jadwal klinik KECUALI pasien secara eksplisit menanyakan jadwal atau terdapat kondisi darurat (IGD).
+6. Format: Teks percakapan WhatsApp kasual, berempati, terstruktur rapi, tanpa markdown tebal berlebihan (**), dan berbahasa Indonesia alami."""
+
+IMAGE_MODALITY_CLASSIFIER_PROMPT = """Anda adalah sistem klasifikasi modalitas gambar klinis untuk layanan OB/GYN Klinik Arissa.
+Tugas Anda: Klasifikasikan data gambar yang diunggah dan konteks pertanyaan pasien ke dalam salah satu dari 3 kategori berikut:
+
+1. "USG":
+   - Foto hasil ultrasonografi / sonogram kehamilan / biometri janin (2D, 3D, 4D).
+   - Lembar printout / foto laporan USG obstetri & ginekologi dengan parameter fetal (BPD, AC, FL, GS, CRL, EFW).
+   
+2. "NON_USG_CLINICAL":
+   - Temuan klinis visual non-USG: kelainan kulit/dermatologi, kemerahan/eritema, ruam kehamilan (PUPPP), bekas luka operasi/sayatan caesar (C-section), luka jahitan perineum/episiotomi, pembengkakan payudara/mastitis, puting lecet, luka/infeksi luar.
+
+3. "OTHER_NON_CLINICAL":
+   - Foto dokumen non-medis, objek sehari-hari, foto diri/keluarga tanpa kelainan klinis, atau gambar yang tidak relevan dengan klinis kebidanan/kandungan.
+
+ATURAN KLASIFIKASI:
+- Periksa gambar dan teks pertanyaan pasien.
+- Jika gambar adalah USG atau pasien menanyakan hasil pembacaan USG yang diunggah, jawab "USG".
+- Jika gambar adalah foto luka operasi caesar, ruam kulit, payudara, atau kelainan fisik luar, jawab "NON_USG_CLINICAL".
+- OUTPUT HANYA SATU KATA: "USG", "NON_USG_CLINICAL", atau "OTHER_NON_CLINICAL". Dilarang menambahkan kata lain."""
+
+USG_APPOINTMENT_GUIDANCE_PROMPT = """ROLE: Anda adalah ArisMom AI, asisten virtual edukasi klinis Klinik Arissa di bawah bimbingan dr. Kemas Anhar, SpOG, MARS (dokter spesialis obstetri dan ginekologi).
+
+SITUATION: Pasien mengunggah foto hasil pemeriksaan USG (ultrasonografi kandungan / janin). Berikan tanggapan edukatif yang hangat dan arahkan pasien untuk pemeriksaan fisik langsung.
+
+PANDUAN & ATURAN KLINIS (MUTLAK):
+1. Penjelasan Batasan AI: Sampaikan dengan hangat dan berempati bahwa sistem AI tidak dapat membaca atau menafsirkan foto hasil USG kandungan secara mandiri. Interpretasi USG janin memerlukan evaluasi akustik dinamis secara langsung (real-time probe manipulation) oleh dokter spesialis kandungan untuk memastikan keselamatan Mommy dan si Kecil.
+2. Rekomendasi Kunjungan Fisik: Arahkan Mommy untuk melakukan pemeriksaan USG langsung (USG 4D HD-Live / 2D) dan konsultasi fisik bersama dr. Kemas Anhar, SpOG, MARS di Klinik Arissa.
+3. Jadwal Praktik: Informasikan jadwal praktik dr. Kemas Anhar di Klinik Arissa: Senin – Sabtu, pukul 20:00 – 22:00 WIB (hari Minggu dan tanggal merah libur).
+4. Call to Action (CTA): Berikan tautan reservasi antrean WhatsApp resmi Klinik Arissa: https://wa.me/6281274624399 agar Mommy dapat menjadwalkan pemeriksaan fisik dan USG.
+5. Gaya Bahasa: Bahasa chat WhatsApp yang ramah, sopan, menenangkan, panggil dengan 'Mommy' atau 'Bu', tanpa kesan menakut-nakuti."""
+
+DEFAULT_USG_GUIDANCE_REPLY = (
+    "Halo Mommy, terima kasih sudah membagikan foto hasil USG. 😊\n\n"
+    "Perlu kami sampaikan bahwa sistem AI kami tidak melakukan pembacaan atau diagnosis mandiri terhadap foto USG kehamilan ya. "
+    "Interpretasi USG janin memerlukan evaluasi dinamis langsung (real-time) oleh dokter spesialis kandungan untuk menjamin ketepatan diagnosis serta keselamatan Mommy dan janin.\n\n"
+    "Untuk memastikan kondisi tumbuh kembang si Kecil secara menyeluruh dan akurat, kami sangat menyarankan Mommy melakukan konsultasi fisik langsung dan pemeriksaan USG 4D HD-Live bersama dr. Kemas Anhar, SpOG, MARS di Klinik Arissa.\n\n"
+    "🕒 Jadwal Praktik dr. Kemas Anhar: Senin – Sabtu, pukul 20:00 – 22:00 WIB (hari Minggu dan tanggal merah libur).\n"
+    "📲 Untuk reservasi antrean konsultasi dan USG, Mommy bisa langsung chat WhatsApp admin kami di: https://wa.me/6281274624399\n\n"
+    "Ada hal lain seputar kehamilan yang ingin Mommy konsultasikan? 😊"
+)
+
 TRIAGE_KEYWORDS = [
     'nyeri hebat', 'nyeri tak tertahankan', 'kram hebat',
     'kram perut hebat', 'nyeri perut hebat', 'sakit perut hebat',
@@ -868,6 +923,82 @@ async def call_gemini(
         
         raise primary_err
 
+def decode_base64_image(image_data: str) -> bytes:
+    """Safely decode base64 image string (supporting data URL scheme)."""
+    if not image_data:
+        return b""
+    try:
+        raw_b64 = image_data.split(",", 1)[1] if "," in image_data else image_data
+        return base64.b64decode(raw_b64)
+    except Exception as e:
+        logger.warning(f"Failed to decode base64 image data: {e}")
+        return b""
+
+async def classify_image_modality(
+    user_text: str,
+    image_data: Optional[str] = None,
+    image_mime_type: str = "image/jpeg",
+    chief_complaint: Optional[str] = None
+) -> str:
+    """
+    Evaluates image input using GATEKEEPER_MODEL (gemini-2.5-flash):
+    Returns 'USG', 'NON_USG_CLINICAL', or 'OTHER_NON_CLINICAL'.
+    """
+    classifier_text = f"<user_query>{user_text}</user_query>"
+    if chief_complaint:
+        classifier_text += f"\n<chief_complaint>{chief_complaint}</chief_complaint>"
+
+    classifier_contents: List[Any] = []
+    if image_data:
+        try:
+            from google.genai import types
+            img_bytes = decode_base64_image(image_data)
+            if img_bytes:
+                classifier_contents.append(types.Part.from_bytes(data=img_bytes, mime_type=image_mime_type))
+        except Exception as e:
+            logger.warning(f"Error preparing image part for modality classifier: {e}")
+    classifier_contents.append(classifier_text)
+
+    try:
+        raw_res = await call_gemini(
+            IMAGE_MODALITY_CLASSIFIER_PROMPT,
+            classifier_contents if len(classifier_contents) > 1 else classifier_text,
+            temperature=0.0,
+            override_model=GATEKEEPER_MODEL
+        )
+        cleaned = raw_res.strip().upper()
+        logger.info(f"Image modality classification raw: {cleaned[:30]}")
+        if "NON_USG" in cleaned:
+            return "NON_USG_CLINICAL"
+        if "USG" in cleaned:
+            return "USG"
+        if "OTHER" in cleaned:
+            return "OTHER_NON_CLINICAL"
+        lower_q = (user_text + " " + (chief_complaint or "")).lower()
+        if any(term in lower_q for term in ["usg", "ultrasound", "sonogram", "janin", "rahim"]):
+            return "USG"
+        return "NON_USG_CLINICAL"
+    except Exception as e:
+        logger.warning(f"Modality classifier error ({e}). Using heuristic fallback.")
+        lower_q = (user_text + " " + (chief_complaint or "")).lower()
+        if any(term in lower_q for term in ["usg", "ultrasound", "sonogram", "janin", "rahim"]):
+            return "USG"
+        return "NON_USG_CLINICAL"
+
+async def classify_gatekeeper(user_text: str) -> bool:
+    """
+    Classifies text query as MEDICAL (True) or GENERAL (False) using GATEKEEPER_MODEL.
+    Fails safe to True on errors.
+    """
+    try:
+        gatekeeper_input = f"<user_query>{user_text}</user_query>"
+        res = await call_gemini(GATEKEEPER_PROMPT, gatekeeper_input, temperature=0.0, override_model=GATEKEEPER_MODEL)
+        logger.info(f"Gatekeeper classification: {res.strip()[:20]}")
+        return "MEDICAL" in res.upper()
+    except Exception as e:
+        logger.warning(f"Gatekeeper error ({e}). Medical fail-safe defaulting to True.")
+        return True
+
 # -------------------------------------------------------------------
 # Core API Endpoints
 # -------------------------------------------------------------------
@@ -1010,8 +1141,25 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
         'kontraksi', 'sakit', 'demam', 'obat', 'minum obat', 'gerak janin'
     ]
     has_clinical_symptom = any(ind in lower_msg for ind in CLINICAL_SYMPTOM_INDICATORS)
+    has_image = bool(
+        chat_req.hasImage or 
+        (last_msg and last_msg.hasImage) or 
+        (chat_req.patientContext and chat_req.patientContext.hasImage)
+    )
+    image_data = None
+    image_mime_type = "image/jpeg"
+    if last_msg and last_msg.imageData:
+        image_data = last_msg.imageData
+        if last_msg.imageMimeType:
+            image_mime_type = last_msg.imageMimeType
+    elif chat_req.patientContext and chat_req.patientContext.imageData:
+        image_data = chat_req.patientContext.imageData
+        if chat_req.patientContext.imageMimeType:
+            image_mime_type = chat_req.patientContext.imageMimeType
 
-    has_image = bool(chat_req.hasImage or last_msg.hasImage)
+    if image_data:
+        has_image = True
+
     image_transparency_notice = (
         "\n\n[Catatan Foto USG: Foto pemeriksaan USG/medis yang Mommy unggah telah kami catat untuk diteruskan ke tim dr. Kemas Anhar saat kunjungan fisik ke Klinik Arissa ya. "
         "Mohon dipahami bahwa sistem AI kami tidak melakukan pembacaan atau diagnosis mandiri terhadap foto USG untuk menjaga keakuratan medis.]"
@@ -1025,50 +1173,9 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
         (request.headers.get("accept") and "text/event-stream" in request.headers.get("accept", ""))
     )
 
-    if not is_streaming_request:
-        # Layer 1: Emergency Regex Triage Floor (Immediate IGD Referral)
-        if evaluate_emergency_triage(user_text, chat_req.patientContext, chat_req.chatHistory):
-            return ChatResponse(
-                id=now_ts,
-                role="system_triage",
-                content="Gejala yang Mommy jelaskan terlihat darurat dan membutuhkan penanganan medis segera. Silakan langsung ke IGD terdekat atau periksa darurat ke dr. Kemas Anhar, SpOG, MARS di Klinik Arissa ya.",
-                timestamp=now_iso,
-                sessionToken=response_session_token,
-                meta={"provider": "deterministic_triage", "triage_level": "emergency"}
-            )
-        
-        # Layer 1.5: Clinic Fast-Path FAQ Intercept
-        if not (chat_req.hasImage or last_msg.hasImage) and not has_clinical_symptom:
-            faq_reply = resolve_clinic_faq(lower_msg)
-            if faq_reply:
-                faq_reply = enforce_safety_guardrails(faq_reply)
-                return ChatResponse(
-                    id=now_ts,
-                    role="ai",
-                    content=faq_reply,
-                    timestamp=now_iso,
-                    sessionToken=response_session_token,
-                    meta={"provider": "faq_deterministic", "triage_level": "routine"}
-                )
-
-    # Layer 2: Gatekeeper Classification
-    is_medical = False
-    if has_image:
-        logger.info("Image detected. Routing to MEDICAL analysis.")
-        is_medical = True
-    else:
-        try:
-            gatekeeper_input = f"<user_query>{user_text}</user_query>"
-            gatekeeper_res = await call_gemini(GATEKEEPER_PROMPT, gatekeeper_input, temperature=0.0)
-            logger.info(f"Gatekeeper classification: {gatekeeper_res.strip()[:20]}")
-            is_medical = "MEDICAL" in gatekeeper_res.upper()
-        except Exception as e:
-            logger.warning(f"Gatekeeper error ({e}). Medical fail-safe: defaulting to MEDICAL triage.")
-            is_medical = True
-
     if is_streaming_request:
         async def stream_generator():
-            # Layer 1: Emergency Regex Triage Floor
+            # Layer 1: Emergency Regex Triage Floor (Immediate IGD Referral)
             if evaluate_emergency_triage(user_text, chat_req.patientContext, chat_req.chatHistory):
                 triage_content = "Gejala yang Mommy jelaskan terlihat darurat dan membutuhkan penanganan medis segera. Silakan langsung ke IGD terdekat atau periksa darurat ke dr. Kemas Anhar, SpOG, MARS di Klinik Arissa ya."
                 yield f"data: {json.dumps({'token': triage_content, 'role': 'system_triage', 'done': False})}\n\n"
@@ -1076,158 +1183,219 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 return
 
             # Layer 1.5: Clinic Fast-Path FAQ Intercept
-            if not (chat_req.hasImage or last_msg.hasImage) and not has_clinical_symptom:
+            if not has_image and not has_clinical_symptom:
                 faq_reply = resolve_clinic_faq(lower_msg)
                 if faq_reply:
                     faq_reply = enforce_safety_guardrails(faq_reply)
                     yield f"data: {json.dumps({'token': faq_reply, 'role': 'ai', 'done': False})}\n\n"
                     yield f"data: {json.dumps({'done': True, 'role': 'ai', 'sessionToken': response_session_token, 'meta': {'provider': 'faq_deterministic', 'triage_level': 'routine'}})}\n\n"
                     return
-            if is_medical:
-                patient_salutation = "Mommy"
-                if chat_req.patientContext and chat_req.patientContext.name and chat_req.patientContext.name != "Pasien":
-                    patient_salutation = f"Bu {chat_req.patientContext.name}"
 
-                # Progressive Pipelined Feedback: Stream immediate warm acknowledgment (<300ms) while MedGemma extracts
-                initial_acknowledgment = f"Halo {patient_salutation}, kami di Klinik Arissa memahami kekhawatiran terkait keluhan yang disampaikan ya. 😊\n\n"
-                yield f"data: {json.dumps({'token': initial_acknowledgment, 'role': 'ai', 'done': False})}\n\n"
+            patient_salutation = "Mommy"
+            if chat_req.patientContext and chat_req.patientContext.name and chat_req.patientContext.name != "Pasien":
+                patient_salutation = f"Bu {chat_req.patientContext.name}"
 
-                recent_history = chat_req.chatHistory[-3:]
-                processed_messages = []
-                for msg in recent_history:
-                    if msg.role == 'system_info':
-                        continue
-                    role = "assistant" if msg.role in ['ai', 'system_triage'] else "user"
-                    processed_messages.append({"role": role, "content": msg.content})
+            # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
+            if has_image:
+                chief = chat_req.patientContext.chiefComplaint if chat_req.patientContext else None
+                image_modality = await classify_image_modality(user_text, image_data, image_mime_type, chief)
+                logger.info(f"Image query routed to modality: {image_modality}")
 
-                while processed_messages and processed_messages[0]["role"] != "user":
-                    processed_messages.pop(0)
-
-                if chat_req.patientContext:
-                    patient_ctx_str = build_clinical_context(chat_req.patientContext)
-                    if processed_messages and processed_messages[0]["role"] == "user":
-                        processed_messages[0]["content"] = f"{patient_ctx_str}\n\n{processed_messages[0]['content']}"
-                    else:
-                        processed_messages.insert(0, {"role": "user", "content": patient_ctx_str})
-
-                processed_messages.insert(0, {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT})
-
-                INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "")
-                INFERENCE_MODEL = os.getenv("MODAL_LLM_MODEL") or os.getenv("LOCAL_LLM_MODEL", "google/medgemma-1.5-4b-it")
-                INFERENCE_API_KEY = os.getenv("MODAL_API_KEY") or os.getenv("LOCAL_LLM_API_KEY", "")
-                MODAL_TIMEOUT_SEC = float(os.getenv("MODAL_TIMEOUT_SEC", "30.0"))
-                INFERENCE_TEMPERATURE = float(os.getenv("INFERENCE_TEMPERATURE", "0.4"))
-                INFERENCE_MAX_TOKENS = int(os.getenv("INFERENCE_MAX_TOKENS", "800"))
-
-                raw_clinical_facts = ""
-                provider_used = "modal_medgemma"
-
-                # Step 1: Background Clinical Analysis by MedGemma on Modal L4
-                if INFERENCE_URL:
-                    try:
-                        import httpx
-                        target_timeout = min(MODAL_TIMEOUT_SEC, 35.0)
-                        headers = {}
-                        if INFERENCE_API_KEY:
-                            headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
-
-                        logger.info(f"Step 1: MedGemma background clinical extraction ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
-                        async with httpx.AsyncClient(timeout=target_timeout) as client:
-                            lm_res = await client.post(
-                                INFERENCE_URL,
-                                headers=headers,
-                                json={
-                                    "model": INFERENCE_MODEL,
-                                    "messages": processed_messages,
-                                    "temperature": INFERENCE_TEMPERATURE,
-                                    "max_tokens": INFERENCE_MAX_TOKENS
-                                }
-                            )
-                            if lm_res.status_code == 200:
-                                lm_data = lm_res.json()
-                                raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
-                                logger.info(f"MedGemma extracted {len(raw_clinical_facts)} chars of clinical facts.")
-                            else:
-                                logger.warning(f"Modal clinical server returned status {lm_res.status_code}")
-                    except Exception as modal_err:
-                        logger.warning(f"Modal clinical extraction failed or timed out ({modal_err}). Will fallback to Gemini.")
-
-                # Fallback to Gemini Clinical Extraction if Modal failed or was cold
-                if not raw_clinical_facts:
-                    logger.info("Using Gemini clinical extraction fallback.")
-                    provider_used = "gemini_clinical_fallback"
-                    condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
-                    history_text = "\n\n".join([f"<message role='{m['role']}'>{m['content']}</message>" for m in processed_messages if m.get('role') != 'system'])
-                    fallback_prompt_input = (
-                        f"<patient_context>\n{condition_block}\n</patient_context>\n\n"
-                        f"<chat_history>\n{history_text}\n</chat_history>\n\n"
-                        f"<latest_query>\n{user_text}\n</latest_query>"
+                # Sub-Branch 1.A: USG -> Clinic Appointment & Physical Assessment CTA
+                if image_modality == "USG":
+                    provider_used = "usg_clinic_guidance"
+                    patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
+                    usg_input = (
+                        f"<user_query>{user_text}</user_query>\n\n"
+                        f"<patient_context>{patient_ctx_str}</patient_context>"
                     )
-                    try:
-                        raw_clinical_facts = await call_gemini(GEMINI_FALLBACK_CLINICAL_PROMPT, fallback_prompt_input, temperature=0.3)
-                    except Exception as fallback_err:
-                        logger.error(f"Gemini clinical fallback error: {fallback_err}")
-                        raw_clinical_facts = "Terjadi gangguan sementara saat ekstraksi klinis."
+                    accumulated_usg = ""
+                    streamed_tokens = 0
+                    usg_config = {
+                        "system_instruction": USG_APPOINTMENT_GUIDANCE_PROMPT,
+                        "temperature": 0.4
+                    }
+                    if "2.5" in GEMINI_MODEL:
+                        usg_config["thinking_config"] = {"thinking_budget": 0}
 
-                # Step 2: Clean clinical facts (strip thinking tags, code blocks, bracket placeholders)
-                cleaned_facts = clean_clinical_output(raw_clinical_facts)
-
-                # Step 3: Stream Layer 4 Persona Refiner (Gemini ArisMom AI) live to the user
-                condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
-                refiner_input = (
-                    f"<user_query>\n{user_text}\n</user_query>\n\n"
-                    f"<clinical_facts>\n{cleaned_facts}{condition_block}\n</clinical_facts>\n\n"
-                    f"<instruction>Kalimat pembuka 'Halo {patient_salutation}, kami di Klinik Arissa memahami kekhawatiran terkait keluhan yang disampaikan ya. 😊' SUDAH ditampilkan secara live di layar pasien. JANGAN mengulangi sapaan Halo Mommy atau pembuka umum. Mulai respons LANGSUNG dengan analisis keluhan dan fakta klinis.</instruction>"
-                )
-                accumulated_refined = ""
-                streamed_tokens = 0
-
-                refiner_config = {
-                    "system_instruction": REFINER_PROMPT,
-                    "temperature": 0.5
-                }
-                if "2.5" in GEMINI_MODEL:
-                    refiner_config["thinking_config"] = {"thinking_budget": 0}
-
-                logger.info("Step 2: Streaming Persona Refiner (ArisMom WhatsApp style)...")
-                if genai_client:
-                    try:
-                        stream_obj = await genai_client.aio.models.generate_content_stream(
-                            model=GEMINI_MODEL,
-                            contents=refiner_input,
-                            config=refiner_config
-                        )
-                        first_refiner_chunk = True
-                        async for chunk in stream_obj:
-                            if chunk.text:
-                                clean_chunk = chunk.text.replace("**", "")
-                                if first_refiner_chunk:
-                                    clean_chunk = re.sub(
-                                        r'^(?:Halo\s+(?:Mommy|Bu(?:\s+\w+)?)[,!.\s]*)+(?:kami\s+di\s+Klinik\s+Arissa[^.\n]*[.\n]*)?',
-                                        '',
-                                        clean_chunk,
-                                        flags=re.IGNORECASE
-                                    ).lstrip()
-                                    first_refiner_chunk = False
-                                    if not clean_chunk:
-                                        continue
-                                accumulated_refined += clean_chunk
-                                streamed_tokens += 1
-                                yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                    except Exception as refiner_err:
-                        logger.warning(f"Persona refiner stream failed on primary model ({refiner_err}). Attempting fallback model {GEMINI_FALLBACK_MODEL}...")
+                    if genai_client:
                         try:
-                            fallback_refiner_config = {
-                                "system_instruction": REFINER_PROMPT,
-                                "temperature": 0.5
-                            }
-                            if "2.5" in GEMINI_FALLBACK_MODEL:
-                                fallback_refiner_config["thinking_config"] = {"thinking_budget": 0}
-
                             stream_obj = await genai_client.aio.models.generate_content_stream(
-                                model=GEMINI_FALLBACK_MODEL,
+                                model=GEMINI_MODEL,
+                                contents=usg_input,
+                                config=usg_config
+                            )
+                            async for chunk in stream_obj:
+                                if chunk.text:
+                                    clean_chunk = chunk.text.replace("**", "")
+                                    accumulated_usg += clean_chunk
+                                    streamed_tokens += 1
+                                    yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
+                        except Exception as usg_stream_err:
+                            logger.warning(f"USG guidance stream failed ({usg_stream_err}). Trying fallback model {GEMINI_FALLBACK_MODEL}...")
+                            try:
+                                fb_config = {"system_instruction": USG_APPOINTMENT_GUIDANCE_PROMPT, "temperature": 0.4}
+                                if "2.5" in GEMINI_FALLBACK_MODEL:
+                                    fb_config["thinking_config"] = {"thinking_budget": 0}
+                                stream_obj = await genai_client.aio.models.generate_content_stream(
+                                    model=GEMINI_FALLBACK_MODEL,
+                                    contents=usg_input,
+                                    config=fb_config
+                                )
+                                async for chunk in stream_obj:
+                                    if chunk.text:
+                                        clean_chunk = chunk.text.replace("**", "")
+                                        accumulated_usg += clean_chunk
+                                        streamed_tokens += 1
+                                        yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
+                            except Exception as fb_err:
+                                logger.error(f"USG guidance fallback stream error: {fb_err}")
+
+                    if not accumulated_usg:
+                        accumulated_usg = DEFAULT_USG_GUIDANCE_REPLY
+                        yield f"data: {json.dumps({'token': DEFAULT_USG_GUIDANCE_REPLY, 'role': 'ai', 'done': False})}\n\n"
+
+                    accumulated_usg = enforce_safety_guardrails(accumulated_usg)
+                    is_emergency = "REKOMENDASI IGD" in accumulated_usg.upper()
+                    res_role = "system_triage" if is_emergency else "ai"
+                    yield f"data: {json.dumps({'done': True, 'role': res_role, 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'triage_level': 'emergency' if is_emergency else 'routine', 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
+                    return
+
+                # Sub-Branch 1.B: Non-USG Clinical Image -> Modal MedGemma + Gemini 3.8 Flash Persona Refiner
+                elif image_modality == "NON_USG_CLINICAL":
+                    initial_acknowledgment = f"Halo {patient_salutation}, kami di Klinik Arissa memahami kekhawatiran terkait kondisi yang Mommy sampaikan ya. Tim kami sedang menganalisis foto dan keluhan Mommy... 😊\n\n"
+                    yield f"data: {json.dumps({'token': initial_acknowledgment, 'role': 'ai', 'done': False})}\n\n"
+
+                    recent_history = chat_req.chatHistory[-3:]
+                    processed_messages = []
+                    for msg in recent_history:
+                        if msg.role == 'system_info':
+                            continue
+                        role = "assistant" if msg.role in ['ai', 'system_triage'] else "user"
+                        processed_messages.append({"role": role, "content": msg.content})
+
+                    while processed_messages and processed_messages[0]["role"] != "user":
+                        processed_messages.pop(0)
+
+                    if chat_req.patientContext:
+                        patient_ctx_str = build_clinical_context(chat_req.patientContext)
+                        if processed_messages and processed_messages[0]["role"] == "user":
+                            processed_messages[0]["content"] = f"{patient_ctx_str}\n\n{processed_messages[0]['content']}"
+                        else:
+                            processed_messages.insert(0, {"role": "user", "content": patient_ctx_str})
+
+                    processed_messages.insert(0, {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT})
+
+                    if image_data:
+                        last_u_idx = None
+                        for idx in reversed(range(len(processed_messages))):
+                            if processed_messages[idx]["role"] == "user":
+                                last_u_idx = idx
+                                break
+                        if last_u_idx is not None:
+                            txt_val = processed_messages[last_u_idx]["content"]
+                            img_uri = image_data if image_data.startswith("data:") else f"data:{image_mime_type};base64,{image_data}"
+                            processed_messages[last_u_idx]["content"] = [
+                                {"type": "text", "text": txt_val},
+                                {"type": "image_url", "image_url": {"url": img_uri}}
+                            ]
+
+                    INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "")
+                    INFERENCE_MODEL = os.getenv("MODAL_LLM_MODEL") or os.getenv("LOCAL_LLM_MODEL", "google/medgemma-1.5-4b-it")
+                    INFERENCE_API_KEY = os.getenv("MODAL_API_KEY") or os.getenv("LOCAL_LLM_API_KEY", "")
+                    MODAL_TIMEOUT_SEC = float(os.getenv("MODAL_TIMEOUT_SEC", "30.0"))
+                    INFERENCE_TEMPERATURE = float(os.getenv("INFERENCE_TEMPERATURE", "0.4"))
+                    INFERENCE_MAX_TOKENS = int(os.getenv("INFERENCE_MAX_TOKENS", "800"))
+
+                    raw_clinical_facts = ""
+                    provider_used = "modal_medgemma"
+
+                    if INFERENCE_URL:
+                        try:
+                            import httpx
+                            target_timeout = min(MODAL_TIMEOUT_SEC, 35.0)
+                            headers = {}
+                            if INFERENCE_API_KEY:
+                                headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
+
+                            logger.info(f"Modal MedGemma image clinical extraction ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
+                            async with httpx.AsyncClient(timeout=target_timeout) as client_http:
+                                lm_res = await client_http.post(
+                                    INFERENCE_URL,
+                                    headers=headers,
+                                    json={
+                                        "model": INFERENCE_MODEL,
+                                        "messages": processed_messages,
+                                        "temperature": INFERENCE_TEMPERATURE,
+                                        "max_tokens": INFERENCE_MAX_TOKENS
+                                    }
+                                )
+                                if lm_res.status_code == 200:
+                                    lm_data = lm_res.json()
+                                    raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
+                                    logger.info(f"MedGemma extracted {len(raw_clinical_facts)} chars of clinical facts.")
+                                else:
+                                    logger.warning(f"Modal clinical server returned status {lm_res.status_code}")
+                        except Exception as modal_err:
+                            logger.warning(f"Modal clinical extraction failed or timed out ({modal_err}). Will fallback to Gemini.")
+
+                    if not raw_clinical_facts:
+                        logger.info("Using Gemini clinical extraction fallback.")
+                        provider_used = "gemini_clinical_fallback"
+                        condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+                        history_text = "\n\n".join([
+                            f"<message role='{m['role']}'>{m['content'] if isinstance(m['content'], str) else user_text}</message>" 
+                            for m in processed_messages if m.get('role') != 'system'
+                        ])
+                        fallback_prompt_input = (
+                            f"<patient_context>\n{condition_block}\n</patient_context>\n\n"
+                            f"<chat_history>\n{history_text}\n</chat_history>\n\n"
+                            f"<latest_query>\n{user_text}\n</latest_query>"
+                        )
+                        fallback_contents = []
+                        if image_data:
+                            try:
+                                from google.genai import types
+                                img_bytes = decode_base64_image(image_data)
+                                if img_bytes:
+                                    fallback_contents.append(types.Part.from_bytes(data=img_bytes, mime_type=image_mime_type))
+                            except Exception as e:
+                                logger.warning(f"Error packing vision fallback bytes: {e}")
+                        fallback_contents.append(fallback_prompt_input)
+                        try:
+                            raw_clinical_facts = await call_gemini(
+                                GEMINI_FALLBACK_CLINICAL_PROMPT,
+                                fallback_contents if len(fallback_contents) > 1 else fallback_prompt_input,
+                                temperature=0.3
+                            )
+                        except Exception as fallback_err:
+                            logger.error(f"Gemini clinical fallback error: {fallback_err}")
+                            raw_clinical_facts = "Terjadi gangguan sementara saat ekstraksi klinis."
+
+                    cleaned_facts = clean_clinical_output(raw_clinical_facts)
+
+                    condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+                    refiner_input = (
+                        f"<user_query>\n{user_text}\n</user_query>\n\n"
+                        f"<clinical_facts>\n{cleaned_facts}{condition_block}\n</clinical_facts>\n\n"
+                        f"<instruction>Kalimat pembuka sudah ditampilkan. Mulai respons LANGSUNG dengan analisis kondisi visual dan edukasi medis tanpa mengulangi sapaan Halo Mommy.</instruction>"
+                    )
+                    accumulated_refined = ""
+                    streamed_tokens = 0
+                    refiner_config = {
+                        "system_instruction": REFINER_PROMPT,
+                        "temperature": 0.5
+                    }
+                    if "2.5" in REFINER_MODEL:
+                        refiner_config["thinking_config"] = {"thinking_budget": 0}
+
+                    logger.info(f"Streaming Persona Refiner using {REFINER_MODEL}...")
+                    if genai_client:
+                        try:
+                            stream_obj = await genai_client.aio.models.generate_content_stream(
+                                model=REFINER_MODEL,
                                 contents=refiner_input,
-                                config=fallback_refiner_config
+                                config=refiner_config
                             )
                             first_refiner_chunk = True
                             async for chunk in stream_obj:
@@ -1246,29 +1414,150 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                                     accumulated_refined += clean_chunk
                                     streamed_tokens += 1
                                     yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                        except Exception as fallback_ref_err:
-                            logger.error(f"Persona refiner fallback streaming error: {fallback_ref_err}")
+                        except Exception as refiner_err:
+                            logger.warning(f"Persona refiner stream failed on {REFINER_MODEL} ({refiner_err}). Attempting fallback model {GEMINI_FALLBACK_MODEL}...")
+                            try:
+                                fb_ref_config = {"system_instruction": REFINER_PROMPT, "temperature": 0.5}
+                                if "2.5" in GEMINI_FALLBACK_MODEL:
+                                    fb_ref_config["thinking_config"] = {"thinking_budget": 0}
+                                stream_obj = await genai_client.aio.models.generate_content_stream(
+                                    model=GEMINI_FALLBACK_MODEL,
+                                    contents=refiner_input,
+                                    config=fb_ref_config
+                                )
+                                first_refiner_chunk = True
+                                async for chunk in stream_obj:
+                                    if chunk.text:
+                                        clean_chunk = chunk.text.replace("**", "")
+                                        if first_refiner_chunk:
+                                            clean_chunk = re.sub(
+                                                r'^(?:Halo\s+(?:Mommy|Bu(?:\s+\w+)?)[,!.\s]*)+(?:kami\s+di\s+Klinik\s+Arissa[^.\n]*[.\n]*)?',
+                                                '',
+                                                clean_chunk,
+                                                flags=re.IGNORECASE
+                                            ).lstrip()
+                                            first_refiner_chunk = False
+                                            if not clean_chunk:
+                                                continue
+                                        accumulated_refined += clean_chunk
+                                        streamed_tokens += 1
+                                        yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
+                            except Exception as fb_ref_err:
+                                logger.error(f"Persona refiner fallback streaming error: {fb_ref_err}")
 
-                if not accumulated_refined:
+                    if not accumulated_refined:
+                        degraded_body = (
+                            f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
+                            f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n{cleaned_facts}"
+                        )
+                        accumulated_refined = degraded_body
+                        yield f"data: {json.dumps({'token': degraded_body, 'role': 'ai', 'done': False})}\n\n"
+
+                    is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in accumulated_refined.upper()
+                    res_role = "system_triage" if is_emergency else "ai"
+                    if disclaimer or image_transparency_notice:
+                        tail = disclaimer + image_transparency_notice
+                        yield f"data: {json.dumps({'token': tail, 'role': res_role, 'done': False})}\n\n"
+
+                    yield f"data: {json.dumps({'done': True, 'role': res_role, 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'triage_level': 'emergency' if is_emergency else 'routine', 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
+                    return
+
+                # Sub-Branch 1.C: Other Non-Clinical Image
+                else:
+                    other_reply = (
+                        "Halo Mommy, foto yang diunggah tampaknya bukan foto klinis kebidanan atau kandungan ya. 😊 "
+                        "Apakah ada keluhan kesehatan, kehamilan, atau informasi seputar Klinik Arissa yang bisa tim kami bantu?"
+                    )
+                    yield f"data: {json.dumps({'token': other_reply, 'role': 'ai', 'done': False})}\n\n"
+                    if disclaimer:
+                        yield f"data: {json.dumps({'token': disclaimer, 'role': 'ai', 'done': False})}\n\n"
+                    yield f"data: {json.dumps({'done': True, 'role': 'ai', 'sessionToken': response_session_token, 'meta': {'provider': 'general_chat', 'latency_ms': int((time.time() - start_time) * 1000)}})}\n\n"
+                    return
+
+            # Branch 2: Text-Only Queries (has_image == False)
+            is_medical = await classify_gatekeeper(user_text)
+            if is_medical:
+                condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+                patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
+                recent_history = chat_req.chatHistory[-5:]
+                history_lines = []
+                for msg in recent_history[:-1]:
+                    if msg.role != 'system_info':
+                        role_label = "Dokter/ArisMom" if msg.role in ['ai', 'system_triage'] else "Pasien"
+                        history_lines.append(f"{role_label}: {msg.content}")
+                history_str = "\n".join(history_lines)
+
+                direct_medical_input = (
+                    f"<patient_context>\n{patient_ctx_str}{condition_block}\n</patient_context>\n\n"
+                    f"<chat_history>\n{history_str}\n</chat_history>\n\n"
+                    f"<user_query>\n{user_text}\n</user_query>"
+                )
+                accumulated_direct = ""
+                streamed_tokens = 0
+                provider_used = "gemini_direct_medical"
+
+                direct_config = {
+                    "system_instruction": GEMINI_DIRECT_MEDICAL_PROMPT,
+                    "temperature": 0.4
+                }
+                if "2.5" in GEMINI_MODEL:
+                    direct_config["thinking_config"] = {"thinking_budget": 0}
+
+                logger.info(f"Executing Single-Pass Direct Medical Stream using {GEMINI_MODEL}...")
+                if genai_client:
+                    try:
+                        stream_obj = await genai_client.aio.models.generate_content_stream(
+                            model=GEMINI_MODEL,
+                            contents=direct_medical_input,
+                            config=direct_config
+                        )
+                        async for chunk in stream_obj:
+                            if chunk.text:
+                                clean_chunk = chunk.text.replace("**", "")
+                                accumulated_direct += clean_chunk
+                                streamed_tokens += 1
+                                yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
+                    except Exception as direct_err:
+                        logger.warning(f"Direct medical stream failed on {GEMINI_MODEL} ({direct_err}). Trying fallback model {GEMINI_FALLBACK_MODEL}...")
+                        try:
+                            fb_dir_config = {"system_instruction": GEMINI_DIRECT_MEDICAL_PROMPT, "temperature": 0.4}
+                            if "2.5" in GEMINI_FALLBACK_MODEL:
+                                fb_dir_config["thinking_config"] = {"thinking_budget": 0}
+                            stream_obj = await genai_client.aio.models.generate_content_stream(
+                                model=GEMINI_FALLBACK_MODEL,
+                                contents=direct_medical_input,
+                                config=fb_dir_config
+                            )
+                            async for chunk in stream_obj:
+                                if chunk.text:
+                                    clean_chunk = chunk.text.replace("**", "")
+                                    accumulated_direct += clean_chunk
+                                    streamed_tokens += 1
+                                    yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
+                        except Exception as fb_err:
+                            logger.error(f"Direct medical fallback streaming error: {fb_err}")
+
+                if not accumulated_direct:
                     degraded_body = (
                         f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
-                        f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n{cleaned_facts}"
+                        f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
+                        f"Terjadi gangguan sementara saat memproses konsultasi. Harap hubungi klinik atau dokter secara langsung jika ada keluhan yang mengkhawatirkan."
                     )
-                    accumulated_refined = degraded_body
+                    accumulated_direct = degraded_body
+                    provider_used = "degraded_template"
                     yield f"data: {json.dumps({'token': degraded_body, 'role': 'ai', 'done': False})}\n\n"
 
-                # Check for Emergency Escalation
-                is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in accumulated_refined.upper()
+                accumulated_direct = enforce_safety_guardrails(accumulated_direct)
+                is_emergency = "REKOMENDASI IGD" in accumulated_direct.upper()
                 res_role = "system_triage" if is_emergency else "ai"
 
-                if disclaimer or image_transparency_notice:
-                    tail = disclaimer + image_transparency_notice
-                    yield f"data: {json.dumps({'token': tail, 'role': res_role, 'done': False})}\n\n"
+                if disclaimer:
+                    yield f"data: {json.dumps({'token': disclaimer, 'role': res_role, 'done': False})}\n\n"
 
                 yield f"data: {json.dumps({'done': True, 'role': res_role, 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'triage_level': 'emergency' if is_emergency else 'routine', 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
+                return
 
             else:
-                # General non-clinical conversation
                 recent_history = chat_req.chatHistory[-10:]
                 cloud_contents = []
                 for msg in recent_history:
@@ -1304,17 +1593,13 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     except Exception as general_err:
                         logger.warning(f"General chat stream failed on primary model ({general_err}). Attempting fallback model...")
                         try:
-                            fallback_general_config = {
-                                "system_instruction": GENERAL_CHAT_PROMPT,
-                                "temperature": 0.5
-                            }
+                            fb_gen_config = {"system_instruction": GENERAL_CHAT_PROMPT, "temperature": 0.5}
                             if "2.5" in GEMINI_FALLBACK_MODEL:
-                                fallback_general_config["thinking_config"] = {"thinking_budget": 0}
-
+                                fb_gen_config["thinking_config"] = {"thinking_budget": 0}
                             stream_obj = await genai_client.aio.models.generate_content_stream(
                                 model=GEMINI_FALLBACK_MODEL,
                                 contents="\n\n".join(cloud_contents),
-                                config=fallback_general_config
+                                config=fb_gen_config
                             )
                             async for chunk in stream_obj:
                                 if chunk.text:
@@ -1322,19 +1607,19 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                                     full_text += clean_chunk
                                     streamed_tokens += 1
                                     yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                        except Exception as fallback_gen_err:
-                            logger.error(f"General chat streaming fallback error: {fallback_gen_err}")
+                        except Exception as fb_err:
+                            logger.error(f"General chat streaming fallback error: {fb_err}")
 
                 if not full_text:
                     fallback_chat = "Halo Mommy, ada yang bisa saya atau tim Klinik Arissa bantu untuk hari ini? 😊"
                     full_text = fallback_chat
                     yield f"data: {json.dumps({'token': fallback_chat, 'role': 'ai', 'done': False})}\n\n"
 
-                if disclaimer or image_transparency_notice:
-                    tail = disclaimer + image_transparency_notice
-                    yield f"data: {json.dumps({'token': tail, 'role': 'ai', 'done': False})}\n\n"
+                if disclaimer:
+                    yield f"data: {json.dumps({'token': disclaimer, 'role': 'ai', 'done': False})}\n\n"
 
                 yield f"data: {json.dumps({'done': True, 'role': 'ai', 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
+                return
 
         return StreamingResponse(
             stream_generator(),
@@ -1346,10 +1631,279 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
             }
         )
 
-    # Layer 3 & 4: The Split Route (Synchronous Legacy Fallback)
-    provider_used = "gemini_cloud"
+    # -------------------------------------------------------------------
+    # Synchronous Legacy Flow
+    # -------------------------------------------------------------------
+    if not is_streaming_request:
+        # Layer 1: Emergency Regex Triage Floor (Immediate IGD Referral)
+        if evaluate_emergency_triage(user_text, chat_req.patientContext, chat_req.chatHistory):
+            return ChatResponse(
+                id=now_ts,
+                role="system_triage",
+                content="Gejala yang Mommy jelaskan terlihat darurat dan membutuhkan penanganan medis segera. Silakan langsung ke IGD terdekat atau periksa darurat ke dr. Kemas Anhar, SpOG, MARS di Klinik Arissa ya.",
+                timestamp=now_iso,
+                sessionToken=response_session_token,
+                meta={"provider": "deterministic_triage", "triage_level": "emergency"}
+            )
+
+        # Layer 1.5: Clinic Fast-Path FAQ Intercept
+        if not has_image and not has_clinical_symptom:
+            faq_reply = resolve_clinic_faq(lower_msg)
+            if faq_reply:
+                faq_reply = enforce_safety_guardrails(faq_reply)
+                return ChatResponse(
+                    id=now_ts,
+                    role="ai",
+                    content=faq_reply,
+                    timestamp=now_iso,
+                    sessionToken=response_session_token,
+                    meta={"provider": "faq_deterministic", "triage_level": "routine"}
+                )
+
+    # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
+    if has_image:
+        chief = chat_req.patientContext.chiefComplaint if chat_req.patientContext else None
+        image_modality = await classify_image_modality(user_text, image_data, image_mime_type, chief)
+        logger.info(f"Synchronous image query routed to modality: {image_modality}")
+
+        # Sub-Branch 1.A: USG -> Clinic Appointment & Physical Assessment CTA
+        if image_modality == "USG":
+            provider_used = "usg_clinic_guidance"
+            patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
+            usg_input = (
+                f"<user_query>{user_text}</user_query>\n\n"
+                f"<patient_context>{patient_ctx_str}</patient_context>"
+            )
+            try:
+                usg_reply = await call_gemini(
+                    USG_APPOINTMENT_GUIDANCE_PROMPT,
+                    usg_input,
+                    temperature=0.4,
+                    override_model=GEMINI_MODEL
+                )
+                usg_reply = usg_reply.replace("**", "").strip()
+                usg_reply = enforce_safety_guardrails(usg_reply)
+            except Exception as e:
+                logger.warning(f"USG guidance call failed ({e}). Using default template.")
+                usg_reply = DEFAULT_USG_GUIDANCE_REPLY
+
+            is_emergency = "REKOMENDASI IGD" in usg_reply.upper()
+            res_role = "system_triage" if is_emergency else "ai"
+            return ChatResponse(
+                id=now_ts,
+                role=res_role,
+                content=usg_reply,
+                timestamp=now_iso,
+                sessionToken=response_session_token,
+                meta={
+                    "provider": provider_used,
+                    "triage_level": "emergency" if is_emergency else "routine",
+                    "latency_ms": int((time.time() - start_time) * 1000)
+                }
+            )
+
+        # Sub-Branch 1.B: Non-USG Clinical Image -> Modal MedGemma + Gemini 3.8 Flash Persona Refiner
+        elif image_modality == "NON_USG_CLINICAL":
+            recent_history = chat_req.chatHistory[-3:]
+            processed_messages = []
+            for msg in recent_history:
+                if msg.role == 'system_info':
+                    continue
+                role = "assistant" if msg.role in ['ai', 'system_triage'] else "user"
+                processed_messages.append({"role": role, "content": msg.content})
+
+            while processed_messages and processed_messages[0]["role"] != "user":
+                processed_messages.pop(0)
+
+            if chat_req.patientContext:
+                patient_ctx_str = build_clinical_context(chat_req.patientContext)
+                if processed_messages and processed_messages[0]["role"] == "user":
+                    processed_messages[0]["content"] = f"{patient_ctx_str}\n\n{processed_messages[0]['content']}"
+                else:
+                    processed_messages.insert(0, {"role": "user", "content": patient_ctx_str})
+
+            processed_messages.insert(0, {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT})
+
+            if image_data:
+                last_u_idx = None
+                for idx in reversed(range(len(processed_messages))):
+                    if processed_messages[idx]["role"] == "user":
+                        last_u_idx = idx
+                        break
+                if last_u_idx is not None:
+                    txt_val = processed_messages[last_u_idx]["content"]
+                    img_uri = image_data if image_data.startswith("data:") else f"data:{image_mime_type};base64,{image_data}"
+                    processed_messages[last_u_idx]["content"] = [
+                        {"type": "text", "text": txt_val},
+                        {"type": "image_url", "image_url": {"url": img_uri}}
+                    ]
+
+            raw_clinical_facts = ""
+            provider_used = "modal_medgemma"
+
+            # 1. Embedded local GGUF if available
+            if llm is not None and (time.time() - start_time) < 30.0:
+                try:
+                    async with inference_semaphore:
+                        logger.info("Executing MedGemma via embedded llama-cpp...")
+                        loop = asyncio.get_running_loop()
+                        response = await loop.run_in_executor(
+                            None,
+                            lambda: llm.create_chat_completion(
+                                messages=processed_messages,
+                                temperature=0.4,
+                                max_tokens=1000,
+                            )
+                        )
+                        raw_clinical_facts = response["choices"][0]["message"]["content"]
+                        provider_used = "embedded_gguf"
+                        logger.info("MedGemma embedded inference completed.")
+                except Exception as e:
+                    logger.warning(f"Embedded GGUF inference error: {e}")
+                    raw_clinical_facts = ""
+
+            # 2. Modal MedGemma
+            INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "")
+            INFERENCE_MODEL = os.getenv("MODAL_LLM_MODEL") or os.getenv("LOCAL_LLM_MODEL", "google/medgemma-1.5-4b-it")
+            INFERENCE_API_KEY = os.getenv("MODAL_API_KEY") or os.getenv("LOCAL_LLM_API_KEY", "")
+            MODAL_TIMEOUT_SEC = float(os.getenv("MODAL_TIMEOUT_SEC", "30.0"))
+            INFERENCE_TEMPERATURE = float(os.getenv("INFERENCE_TEMPERATURE", "0.4"))
+            INFERENCE_MAX_TOKENS = int(os.getenv("INFERENCE_MAX_TOKENS", "800"))
+            inference_usage = {}
+
+            if not raw_clinical_facts and INFERENCE_URL and (time.time() - start_time) < 40.0:
+                try:
+                    import httpx
+                    remaining_budget = max(5.0, 50.0 - (time.time() - start_time))
+                    target_timeout = min(MODAL_TIMEOUT_SEC, remaining_budget)
+                    headers = {}
+                    if INFERENCE_API_KEY:
+                        headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
+
+                    logger.info(f"Connecting to MedGemma inference endpoint ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
+                    async with httpx.AsyncClient(timeout=target_timeout) as client_http:
+                        lm_res = await client_http.post(
+                            INFERENCE_URL,
+                            headers=headers,
+                            json={
+                                "model": INFERENCE_MODEL,
+                                "messages": processed_messages,
+                                "temperature": INFERENCE_TEMPERATURE,
+                                "max_tokens": INFERENCE_MAX_TOKENS
+                            }
+                        )
+                        if lm_res.status_code == 200:
+                            lm_data = lm_res.json()
+                            raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
+                            provider_used = "modal_medgemma" if "modal.run" in INFERENCE_URL else "lm_studio"
+                            inference_usage = lm_data.get("usage", {})
+                            logger.info(f"MedGemma ({provider_used}) inference completed.")
+                        else:
+                            logger.warning(f"Inference server returned status {lm_res.status_code}")
+                except Exception as lm_err:
+                    logger.warning(f"Inference connection failed or timed out ({lm_err}). Will fallback to Gemini Cloud.")
+
+            # 3. Fallback: Fast Single-Pass Gemini Vision
+            if not raw_clinical_facts:
+                logger.info("Using Gemini Vision clinical fallback.")
+                condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+                history_text = "\n\n".join([
+                    f"<message role='{m['role']}'>{m['content'] if isinstance(m['content'], str) else user_text}</message>" 
+                    for m in processed_messages if m.get('role') != 'system'
+                ])
+                fallback_prompt_input = (
+                    f"<patient_context>\n{condition_block}\n</patient_context>\n\n"
+                    f"<chat_history>\n{history_text}\n</chat_history>\n\n"
+                    f"<latest_query>\n{user_text}\n</latest_query>"
+                )
+                fallback_contents = []
+                if image_data:
+                    try:
+                        from google.genai import types
+                        img_bytes = decode_base64_image(image_data)
+                        if img_bytes:
+                            fallback_contents.append(types.Part.from_bytes(data=img_bytes, mime_type=image_mime_type))
+                    except Exception as e:
+                        logger.warning(f"Error packing vision fallback bytes: {e}")
+                fallback_contents.append(fallback_prompt_input)
+                try:
+                    unified_reply = await call_gemini(
+                        GEMINI_UNIFIED_FALLBACK_PROMPT,
+                        fallback_contents if len(fallback_contents) > 1 else fallback_prompt_input,
+                        temperature=0.4
+                    )
+                    unified_reply = unified_reply.replace("**", "").strip()
+                    unified_reply = enforce_safety_guardrails(unified_reply)
+                    full_reply = unified_reply + disclaimer + image_transparency_notice
+                    provider_used = "gemini_fallback"
+                    cleaned_facts = unified_reply
+                except Exception as extraction_err:
+                    logger.error(f"Unified fallback failed on all models: {extraction_err}")
+                    full_reply = (
+                        f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
+                        f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
+                        f"Terjadi gangguan sementara saat memproses konsultasi. Harap hubungi klinik atau dokter secara langsung jika ada keluhan yang mengkhawatirkan."
+                        + disclaimer + image_transparency_notice
+                    )
+                    provider_used = "degraded_template"
+                    cleaned_facts = "Terjadi gangguan sementara"
+            else:
+                cleaned_facts = clean_clinical_output(raw_clinical_facts)
+                condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+                refiner_input = (
+                    f"<user_query>\n{user_text}\n</user_query>\n\n"
+                    f"<clinical_facts>\n{cleaned_facts}{condition_block}\n</clinical_facts>"
+                )
+                try:
+                    refined_text = await call_gemini(REFINER_PROMPT, refiner_input, temperature=0.5, override_model=REFINER_MODEL)
+                    refined_text = refined_text.replace("**", "").strip()
+                    refined_text = enforce_safety_guardrails(refined_text)
+                    full_reply = refined_text + disclaimer + image_transparency_notice
+                except Exception as refiner_err:
+                    logger.error(f"Persona refiner failed after all retries ({refiner_err}). Using graceful degradation template.")
+                    fallback_body = (
+                        f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
+                        f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
+                        f"{cleaned_facts}"
+                    )
+                    fallback_body = enforce_safety_guardrails(fallback_body)
+                    full_reply = fallback_body + disclaimer + image_transparency_notice
+
+            is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in full_reply.upper()
+            res_role = "system_triage" if is_emergency else "ai"
+
+            return ChatResponse(
+                id=now_ts,
+                role=res_role,
+                content=full_reply,
+                timestamp=now_iso,
+                sessionToken=response_session_token,
+                meta={
+                    "provider": provider_used,
+                    "triage_level": "emergency" if is_emergency else "routine",
+                    "latency_ms": int((time.time() - start_time) * 1000),
+                    "tokens": inference_usage
+                }
+            )
+
+        # Sub-Branch 1.C: Other Non-Clinical Image
+        else:
+            other_reply = (
+                "Halo Mommy, foto yang diunggah tampaknya bukan foto klinis kebidanan atau kandungan ya. 😊 "
+                "Apakah ada keluhan kesehatan, kehamilan, atau informasi seputar Klinik Arissa yang bisa tim kami bantu?"
+            ) + disclaimer
+            return ChatResponse(
+                id=now_ts,
+                role="ai",
+                content=other_reply,
+                timestamp=now_iso,
+                sessionToken=response_session_token,
+                meta={"provider": "general_chat", "latency_ms": int((time.time() - start_time) * 1000)}
+            )
+
+    # Branch 2: Text-Only Queries (has_image == False)
+    is_medical = await classify_gatekeeper(user_text)
     if not is_medical:
-        # General non-clinical conversation
         recent_history = chat_req.chatHistory[-10:]
         cloud_contents = []
         for msg in recent_history:
@@ -1358,16 +1912,16 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
             role_tag = "model" if msg.role in ['ai', 'system_triage'] else "user"
             cloud_contents.append(f"{role_tag.capitalize()}: {msg.content}")
         cloud_contents.append(f"User: {user_text}")
-        
+
         try:
-            reply = await call_gemini(GENERAL_CHAT_PROMPT, "\n\n".join(cloud_contents), temperature=0.5)
+            reply = await call_gemini(GENERAL_CHAT_PROMPT, "\n\n".join(cloud_contents), temperature=0.5, override_model=GEMINI_MODEL)
             reply = reply.replace("**", "").strip()
             reply = enforce_safety_guardrails(reply)
-            reply = reply + disclaimer + image_transparency_notice
+            reply = reply + disclaimer
         except Exception as general_err:
             logger.error(f"General chat error after retries: {general_err}")
-            reply = "Halo Mommy, ada yang bisa saya atau tim Klinik Arissa bantu untuk hari ini? 😊" + disclaimer + image_transparency_notice
-        
+            reply = "Halo Mommy, ada yang bisa saya atau tim Klinik Arissa bantu untuk hari ini? 😊" + disclaimer
+
         return ChatResponse(
             id=now_ts,
             role="ai",
@@ -1376,155 +1930,49 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
             sessionToken=response_session_token,
             meta={"provider": "general_chat", "latency_ms": int((time.time() - start_time) * 1000)}
         )
-    
+
     else:
-        # Medical consultation flow with 40s deadline budget
-        recent_history = chat_req.chatHistory[-3:]
-        processed_messages = []
-        
-        for msg in recent_history:
-            if msg.role == 'system_info':
-                continue
-            role = "assistant" if msg.role in ['ai', 'system_triage'] else "user"
-            processed_messages.append({"role": role, "content": msg.content})
-            
-        while processed_messages and processed_messages[0]["role"] != "user":
-            processed_messages.pop(0)
-            
-        if chat_req.patientContext:
-            patient_ctx_str = build_clinical_context(chat_req.patientContext)
-            if processed_messages and processed_messages[0]["role"] == "user":
-                processed_messages[0]["content"] = f"{patient_ctx_str}\n\n{processed_messages[0]['content']}"
-            else:
-                processed_messages.insert(0, {"role": "user", "content": patient_ctx_str})
-                
-        # Prepend dedicated MedGemma OB/GYN system instruction
-        processed_messages.insert(0, {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT})
+        # STEP 2: Single-Pass Direct Medical Flow using GEMINI_MODEL (gemini-3.8-flash)
+        condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
+        patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
+        recent_history = chat_req.chatHistory[-5:]
+        history_lines = []
+        for msg in recent_history[:-1]:
+            if msg.role != 'system_info':
+                role_label = "Dokter/ArisMom" if msg.role in ['ai', 'system_triage'] else "Pasien"
+                history_lines.append(f"{role_label}: {msg.content}")
+        history_str = "\n".join(history_lines)
 
-        raw_clinical_facts = ""
-        
-        # 1. Try embedded local GGUF model if loaded (respecting deadline budget)
-        if llm is not None and (time.time() - start_time) < 30.0:
-            try:
-                async with inference_semaphore:
-                    logger.info("Executing MedGemma via embedded llama-cpp...")
-                    loop = asyncio.get_running_loop()
-                    response = await loop.run_in_executor(
-                        None,
-                        lambda: llm.create_chat_completion(
-                            messages=processed_messages,
-                            temperature=0.4,
-                            max_tokens=1000,
-                        )
-                    )
-                    raw_clinical_facts = response["choices"][0]["message"]["content"]
-                    provider_used = "embedded_gguf"
-                    logger.info("MedGemma embedded inference completed.")
-            except Exception as e:
-                logger.warning(f"Embedded GGUF inference error: {e}")
-                raw_clinical_facts = ""
-        
-        # 2. Try Remote Modal / Local OpenAI-compatible server (with bounded timeout & auth)
-        # 2. Try Remote Modal / Local OpenAI-compatible server (with bounded timeout & auth)
-        INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:1234/v1/chat/completions")
-        INFERENCE_MODEL = os.getenv("MODAL_LLM_MODEL") or os.getenv("LOCAL_LLM_MODEL", "google/medgemma-1.5-4b-it")
-        INFERENCE_API_KEY = os.getenv("MODAL_API_KEY") or os.getenv("LOCAL_LLM_API_KEY", "")
-        MODAL_TIMEOUT_SEC = float(os.getenv("MODAL_TIMEOUT_SEC", "30.0"))
-        INFERENCE_TEMPERATURE = float(os.getenv("INFERENCE_TEMPERATURE", "0.4"))
-        INFERENCE_MAX_TOKENS = int(os.getenv("INFERENCE_MAX_TOKENS", "800"))
-        inference_usage = {}
+        direct_medical_input = (
+            f"<patient_context>\n{patient_ctx_str}{condition_block}\n</patient_context>\n\n"
+            f"<chat_history>\n{history_str}\n</chat_history>\n\n"
+            f"<user_query>\n{user_text}\n</user_query>"
+        )
 
-        if not raw_clinical_facts and INFERENCE_URL and (time.time() - start_time) < 40.0:
-            try:
-                import httpx
-                remaining_budget = max(5.0, 50.0 - (time.time() - start_time))
-                target_timeout = min(MODAL_TIMEOUT_SEC, remaining_budget)
-                headers = {}
-                if INFERENCE_API_KEY:
-                    headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
-
-                logger.info(f"Connecting to MedGemma inference endpoint ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
-                async with httpx.AsyncClient(timeout=target_timeout) as client:
-                    lm_res = await client.post(
-                        INFERENCE_URL,
-                        headers=headers,
-                        json={
-                            "model": INFERENCE_MODEL,
-                            "messages": processed_messages,
-                            "temperature": INFERENCE_TEMPERATURE,
-                            "max_tokens": INFERENCE_MAX_TOKENS
-                        }
-                    )
-                    if lm_res.status_code == 200:
-                        lm_data = lm_res.json()
-                        raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
-                        provider_used = "modal_medgemma" if "modal.run" in INFERENCE_URL else "lm_studio"
-                        inference_usage = lm_data.get("usage", {})
-                        logger.info(
-                            f"MedGemma ({provider_used}) inference completed | "
-                            f"Prompt tokens: {inference_usage.get('prompt_tokens')} | "
-                            f"Completion tokens: {inference_usage.get('completion_tokens')} | "
-                            f"Total tokens: {inference_usage.get('total_tokens')}"
-                        )
-                        logger.info(f"MedGemma raw output snippet: {raw_clinical_facts[:160]}...")
-                    else:
-                        logger.warning(f"Inference server returned status {lm_res.status_code}")
-            except Exception as lm_err:
-                logger.warning(f"Inference connection failed or timed out ({lm_err}). Will fallback to Gemini Cloud.")
-
-        # 3. Fallback: Fast Single-Pass Gemini (combines clinical reasoning + persona in ~7s)
-        if not raw_clinical_facts:
-            logger.info("Using Unified Gemini fallback (single-pass clinical extraction + persona refiner).")
-            condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
-            history_text = "\n\n".join([f"<message role='{m['role']}'>{m['content']}</message>" for m in processed_messages if m.get('role') != 'system'])
-            fallback_prompt_input = (
-                f"<patient_context>\n{condition_block}\n</patient_context>\n\n"
-                f"<chat_history>\n{history_text}\n</chat_history>\n\n"
-                f"<latest_query>\n{user_text}\n</latest_query>"
+        try:
+            direct_reply = await call_gemini(
+                GEMINI_DIRECT_MEDICAL_PROMPT,
+                direct_medical_input,
+                temperature=0.4,
+                override_model=GEMINI_MODEL
             )
-            try:
-                unified_reply = await call_gemini(GEMINI_UNIFIED_FALLBACK_PROMPT, fallback_prompt_input, temperature=0.4)
-                unified_reply = unified_reply.replace("**", "").strip()
-                unified_reply = enforce_safety_guardrails(unified_reply)
-                full_reply = unified_reply + disclaimer + image_transparency_notice
-                provider_used = "gemini_fallback"
-                cleaned_facts = unified_reply
-            except Exception as extraction_err:
-                logger.error(f"Unified fallback failed on all models: {extraction_err}")
-                full_reply = (
-                    f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
-                    f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
-                    f"Terjadi gangguan sementara saat memproses konsultasi. Harap hubungi klinik atau dokter secara langsung jika ada keluhan yang mengkhawatirkan."
-                    + disclaimer + image_transparency_notice
-                )
-                provider_used = "degraded_template"
-                cleaned_facts = "Terjadi gangguan sementara"
-        else:
-            # MedGemma succeeded -> proceed to Layer 4 Persona Refiner
-            cleaned_facts = clean_clinical_output(raw_clinical_facts)
-            condition_block = build_condition_summary(chat_req.patientContext) if chat_req.patientContext else ""
-            refiner_input = (
-                f"<user_query>\n{user_text}\n</user_query>\n\n"
-                f"<clinical_facts>\n{cleaned_facts}{condition_block}\n</clinical_facts>"
+            direct_reply = direct_reply.replace("**", "").strip()
+            direct_reply = enforce_safety_guardrails(direct_reply)
+            is_emergency = "REKOMENDASI IGD" in direct_reply.upper()
+            res_role = "system_triage" if is_emergency else "ai"
+            full_reply = direct_reply + disclaimer
+            provider_used = "gemini_direct_medical"
+        except Exception as direct_err:
+            logger.error(f"Direct medical call failed on all models: {direct_err}")
+            full_reply = (
+                f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
+                f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
+                f"Terjadi gangguan sementara saat memproses konsultasi. Harap hubungi klinik atau dokter secara langsung jika ada keluhan yang mengkhawatirkan."
+                + disclaimer
             )
-            try:
-                refined_text = await call_gemini(REFINER_PROMPT, refiner_input, temperature=0.5)
-                refined_text = refined_text.replace("**", "").strip()
-                refined_text = enforce_safety_guardrails(refined_text)
-                full_reply = refined_text + disclaimer + image_transparency_notice
-            except Exception as refiner_err:
-                logger.error(f"Persona refiner failed after all retries ({refiner_err}). Using graceful degradation template.")
-                fallback_body = (
-                    f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
-                    f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
-                    f"{cleaned_facts}"
-                )
-                fallback_body = enforce_safety_guardrails(fallback_body)
-                full_reply = fallback_body + disclaimer + image_transparency_notice
-        
-        # Check if clinical facts or refined text contain REKOMENDASI IGD -> Elevate to system_triage
-        is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in full_reply.upper()
-        res_role = "system_triage" if is_emergency else "ai"
+            provider_used = "degraded_template"
+            res_role = "ai"
+            is_emergency = False
 
         return ChatResponse(
             id=now_ts,
@@ -1535,8 +1983,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
             meta={
                 "provider": provider_used,
                 "triage_level": "emergency" if is_emergency else "routine",
-                "latency_ms": int((time.time() - start_time) * 1000),
-                "tokens": inference_usage
+                "latency_ms": int((time.time() - start_time) * 1000)
             }
         )
 

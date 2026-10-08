@@ -44,15 +44,19 @@ flowchart TD
         L1 -->|"Emergency Match"| L1_Alert["Short-Circuit: HTTP 200 / SSE<br>role: system_triage (IGD / 119)"]:::alertNode
         L1 -->|"No Emergency"| L_Check{"Clinical Symptom Check<br>(Precedence over FAQ)"}
         
-        L_Check -->|"Symptoms Present"| L2["Layer 2: Gatekeeper Classifier<br>(Gemini 3.8 Flash / Multimodal)"]
+        L_Check -->|"Symptoms Present"| ModalityFork{"Input Modality Fork<br>(hasImage == True?)"}
         L_Check -->|"Pure Clinic Query"| L15{"Layer 1.5: FAQ Fast-Path<br>(Schedule / USG / WhatsApp)"}
         L15 -->|"FAQ Match"| L15_Direct["Immediate Return: HTTP 200 / SSE<br>role: ai (Zero LLM Cost, <1ms)"]:::darkNode
-        L15 -->|"No Match"| L2
+        L15 -->|"No Match"| ModalityFork
 
-        L2 -->|"GENERAL Route"| GeneralFlow["General Chat Handler<br>(ArisMom Persona, <1.5s)"]:::darkNode
-        L2 -->|"MEDICAL Route"| L3["Layer 3: Clinical Reasoning Engine<br>(SBAR Context + Pipelined Stream)"]
-        
-        L3 --> L4["Layer 4: Persona Refinement & Safety<br>- dr. Kemas Supervision Style<br>- Context-Aware Drug Guardrail<br>- Ultrasound Transparency Notice<br>- Physical Examination Disclaimer"]:::darkNode
+        ModalityFork -->|"Image Attached"| ImgTriage{"Image Modality Classifier<br>(Gemini 2.5 Flash Gatekeeper)"}
+        ImgTriage -->|"USG Sonogram"| USGFlow["USG Physical Redirection<br>dr. Kemas Anhar & WA Link<br>(provider: usg_clinic_guidance)"]:::alertNode
+        ImgTriage -->|"Non-USG Clinical"| MedGemmaBranch["Modal MedGemma L4<br>+ Gemini 3.8 Flash Refiner"]:::darkNode
+        ImgTriage -->|"Other Non-Clinical"| GeneralFlow["General Inquiry Response<br>(ArisMom Persona, <1.5s)"]:::darkNode
+
+        ModalityFork -->|"Text-Only"| Gatekeeper["Text Gatekeeper Classifier<br>(Gemini 2.5 Flash)"]
+        Gatekeeper -->|"GENERAL"| GeneralFlow
+        Gatekeeper -->|"MEDICAL"| DirectMed["Single-Pass Direct Medical<br>(Gemini 3.8 Flash, TTFT <350ms)<br>(provider: gemini_direct_medical)"]:::highlightNode
     end
 
     subgraph MultiModelEngine ["Multi-Cloud Inference Subsystem"]
@@ -132,22 +136,41 @@ stateDiagram-v2
 
     state GatekeeperClassifier {
         [*] --> InspectImageAttachment
-        InspectImageAttachment --> MedicalRoute: hasImage == True
-        InspectImageAttachment --> QueryGeminiGatekeeper: hasImage == False
-        QueryGeminiGatekeeper --> MedicalRoute: Output == "MEDICAL"
-        QueryGeminiGatekeeper --> GeneralRoute: Output == "GENERAL"
-        QueryGeminiGatekeeper --> MedicalRoute: Error / Timeout (Fail-Safe)
+        InspectImageAttachment --> ImageModalityClassifier: hasImage == True
+        InspectImageAttachment --> QueryTextGatekeeper: hasImage == False
+        
+        state ImageModalityClassifier {
+            [*] --> ClassifyModality: Gemini 2.5 Flash
+            ClassifyModality --> USGRedirectionBranch: "USG"
+            ClassifyModality --> NonUSGClinicalBranch: "NON_USG_CLINICAL"
+            ClassifyModality --> GeneralRoute: "OTHER_NON_CLINICAL"
+        }
+
+        QueryTextGatekeeper --> DirectMedicalRoute: Output == "MEDICAL" (Single-Pass Gemini 3.8 Flash)
+        QueryTextGatekeeper --> GeneralRoute: Output == "GENERAL"
+        QueryTextGatekeeper --> DirectMedicalRoute: Error / Timeout (Fail-Safe)
     }
 
     state GeneralRoute {
-        [*] --> CallGeminiGeneral
+        [*] --> CallGeminiGeneral: Gemini 3.8 Flash
         CallGeminiGeneral --> StreamGeneralDeltas: stream == True
         CallGeminiGeneral --> ReturnGeneralSync: stream == False
         StreamGeneralDeltas --> ReturnGeneralPayload
         ReturnGeneralSync --> ReturnGeneralPayload
     }
 
-    state MedicalRoute {
+    state USGRedirectionBranch {
+        [*] --> GenerateUSGGuidance: dr. Kemas Anhar & WA Booking
+        GenerateUSGGuidance --> ReturnUSGPayload: provider == usg_clinic_guidance (No Modal)
+    }
+
+    state DirectMedicalRoute {
+        [*] --> CallGeminiDirectMedical: GEMINI_DIRECT_MEDICAL_PROMPT (Zero GPU Spend)
+        CallGeminiDirectMedical --> DrugGuardrailDirect: Safety Redaction
+        DrugGuardrailDirect --> ReturnDirectMedicalPayload: provider == gemini_direct_medical
+    }
+
+    state NonUSGClinicalBranch {
         [*] --> StreamWarmAcknowledgment: Stream Greeting (<300ms)
         StreamWarmAcknowledgment --> FormatSBARContext
         FormatSBARContext --> EvaluateInferenceEndpoint
@@ -155,17 +178,17 @@ stateDiagram-v2
         state DualModelEngine {
             EvaluateInferenceEndpoint --> ExecModalGPU: MODAL_LLM_URL configured
             ExecModalGPU --> CleanFacts: Modal 200 OK
-            ExecModalGPU --> FastSinglePassFallback: Modal Error / Timeout (30s)
+            ExecModalGPU --> FastVisionFallback: Modal Error / Timeout (30s)
 
             EvaluateInferenceEndpoint --> ExecLocalGGUF: llm != None
             ExecLocalGGUF --> CleanFacts: llama-cpp 200 OK
-            ExecLocalGGUF --> FastSinglePassFallback: llama-cpp Error
+            ExecLocalGGUF --> FastVisionFallback: llama-cpp Error
 
-            EvaluateInferenceEndpoint --> FastSinglePassFallback: No GPU configured
+            EvaluateInferenceEndpoint --> FastVisionFallback: No GPU configured
         }
 
-        CleanFacts --> StreamPersonaRefiner: Gemini 3.8 Flash (thinking_budget: 0)
-        FastSinglePassFallback --> DrugGuardrail: Single-Pass Reply (~7s)
+        CleanFacts --> StreamPersonaRefiner: Gemini 3.8 Flash Refiner
+        FastVisionFallback --> DrugGuardrail: Single-Pass Vision Reply
 
         state StreamPersonaRefiner {
             StreamPersonaRefiner --> StreamRefineDeltas: Live SSE Token Piping
@@ -178,6 +201,8 @@ stateDiagram-v2
         ElevateTriageCheck --> AppendNoticeAndDisclaimer
     }
 
+    ReturnUSGPayload --> ReturnMedicalPayload
+    ReturnDirectMedicalPayload --> ReturnMedicalPayload
     AppendNoticeAndDisclaimer --> ReturnMedicalPayload: SSE Done / HTTP 200 (role: ai / system_triage)
 ```
 

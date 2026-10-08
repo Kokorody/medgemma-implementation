@@ -334,14 +334,16 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 | `TRUSTED_PROXIES` | Optional | `127.0.0.1,::1,localhost,testclient` | `string` | Comma-delimited list of trusted proxy IPs/CIDRs (`backend/main.py:105-107`). |
 | `SESSION_SECRET_KEY` | **Required in Prod** | `medgemma-klinic-arissa-session...` | `string` | Secret key for signing HMAC-SHA256 session tokens (`backend/main.py:201`). |
 | `SESSION_INACTIVITY_TIMEOUT_SEC`| Optional | `1800` (30 minutes) | `integer` | UU PDP inactivity session expiration (`backend/main.py:202`). |
-| `GEMINI_API_KEY` | **Required for Cloud** | `""` (empty string) | `string` | Google GenAI SDK authentication key (`backend/main.py:39`). |
-| `GEMINI_MODEL` | Optional | `gemini-3.8-flash` | `string` | Primary Gatekeeper and Persona Refiner model (`backend/main.py:40`). |
-| `GEMINI_FALLBACK_MODEL` | Optional | `gemini-flash-latest` | `string` | Secondary cloud failover model (`backend/main.py:41`). |
-| `MAX_GEMINI_REQUESTS_PER_HOUR` | Optional | `500` | `integer` | Spend circuit breaker threshold (`backend/main.py:929`). |
-| `MODAL_LLM_URL` | Optional | `""` | `string` | Remote Modal vLLM `/v1/chat/completions` endpoint (`backend/main.py:1115`). |
-| `MODAL_API_KEY` | Optional | `""` | `string` | Bearer token for authenticating to Modal vLLM (`backend/main.py:1117`). |
-| `MODAL_TIMEOUT_SEC` | Optional | `30.0` | `float` | Timeout budget for Modal inference requests (`backend/main.py:1118`). |
-| `INFERENCE_MAX_TOKENS` | Optional | `800` | `integer` | Max completion tokens for clinical reasoning (`backend/main.py:1120`). |
+| `GEMINI_API_KEY` | **Required for Cloud** | `""` (empty string) | `string` | Google GenAI SDK authentication key (`backend/main.py:40`). |
+| `GATEKEEPER_MODEL` | Optional | `gemini-2.5-flash` | `string` | Gatekeeper triage and image modality classifier (`backend/main.py:41`). |
+| `REFINER_MODEL` | Optional | `gemini-3.8-flash` | `string` | Persona refiner model for non-USG clinical observations (`backend/main.py:42`). |
+| `GEMINI_MODEL` | Optional | `gemini-3.8-flash` | `string` | Direct medical single-pass consultations and general chat (`backend/main.py:43`). |
+| `GEMINI_FALLBACK_MODEL` | Optional | `gemini-flash-latest` | `string` | Secondary cloud failover model (`backend/main.py:44`). |
+| `MAX_GEMINI_REQUESTS_PER_HOUR` | Optional | `500` | `integer` | Spend circuit breaker threshold (`backend/main.py:1060`). |
+| `MODAL_LLM_URL` | Optional | `""` | `string` | Remote Modal vLLM `/v1/chat/completions` endpoint. |
+| `MODAL_API_KEY` | Optional | `""` | `string` | Bearer token for authenticating to Modal vLLM. |
+| `MODAL_TIMEOUT_SEC` | Optional | `30.0` | `float` | Timeout budget for Modal inference requests. |
+| `INFERENCE_MAX_TOKENS` | Optional | `800` | `integer` | Max completion tokens for clinical reasoning. |
 | `VITE_CLINIC_WA_NUMBER` | Optional | `6281274624399` | `string` | WhatsApp business phone number for Clinic Arissa (`frontend/src/utils/clinicConfig.ts:12`). |
 
 ---
@@ -354,7 +356,7 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 | `npm run dev:backend` | Workspace Root | Launches FastAPI backend with auto-reload on port 8000. |
 | `npm run build` | Workspace Root | Compiles production React bundle into `frontend/dist/`. |
 | `npm run lint` | Workspace Root | Executes TypeScript compiler checks (`tsc --noEmit`). |
-| `python -m pytest backend/tests/ -v` | Workspace Root | Runs the complete 56-test verification harness. |
+| `python -m pytest backend/tests/ -v` | Workspace Root | Runs the complete 60-test verification harness. |
 | `python -m pytest backend/tests/ -k "test_streaming"` | Workspace Root | Executes the SSE streaming test cases. |
 | `python scripts/smoke_test.py --url <URL>` | Workspace Root | Executes 10 live end-to-end smoke verification tests. |
 | `./scripts/deploy_staging.sh` | Workspace Root | Automated build, push, and deployment to Cloud Run Staging. |

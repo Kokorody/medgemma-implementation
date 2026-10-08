@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 from backend.main import (
     app,
+    limiter,
     TRIAGE_KEYWORDS,
     SCHEDULE_REGEX,
     build_clinical_context,
@@ -23,6 +24,10 @@ from backend.main import (
 )
 
 client = TestClient(app)
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    limiter.reset()
 
 def test_liveness_probe():
     """Verify /healthz returns 200 OK for Kubernetes/Cloud Run."""
@@ -522,13 +527,15 @@ def test_gemini_spend_budget_circuit_breaker():
 
 def test_modal_failure_injection_fallback_to_gemini(monkeypatch):
     """
-    Failure Injection: When Modal endpoint is down or times out (503/timeout),
+    Failure Injection: When Modal endpoint is down or times out (503/timeout) on clinical image,
     backend must smoothly degrade to Gemini Cloud fallback without 500 error.
     """
     monkeypatch.setenv("MODAL_LLM_URL", "http://127.0.0.1:59999/v1/chat/completions")
     monkeypatch.setenv("MODAL_TIMEOUT_SEC", "0.5")
 
     async def mock_gemini_call(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
         if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
             return "MEDICAL"
         return "Ringkasan klinis fallback dari Gemini cloud."
@@ -537,8 +544,14 @@ def test_modal_failure_injection_fallback_to_gemini(monkeypatch):
 
     payload = {
         "chatHistory": [
-            {"role": "user", "content": "Saya sering mual di pagi hari trimester 1."}
-        ]
+            {
+                "role": "user",
+                "content": "Ada ruam kemerahan dan gatal di perut hamil trimester 3.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
     }
     response = client.post("/api/chat", json=payload)
     assert response.status_code == 200
@@ -548,21 +561,25 @@ def test_modal_failure_injection_fallback_to_gemini(monkeypatch):
     assert len(data["content"]) > 0
 
 def test_modal_inference_success(monkeypatch):
-    """Verify successful Modal response sets provider to modal_medgemma."""
+    """Verify successful Modal response on non-USG clinical image sets provider to modal_medgemma."""
     monkeypatch.setenv("MODAL_LLM_URL", "https://mock-workspace--medgemma-inference-serve.modal.run/v1/chat/completions")
     monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
 
-    async def mock_gemini_gatekeeper(prompt, user_content, **kwargs):
-        return "MEDICAL"
+    async def mock_gemini_call(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
+        if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
+            return "MEDICAL"
+        return "Halo Mommy, bekas luka sayatan caesar tampak membaik ya."
 
-    monkeypatch.setattr("backend.main.call_gemini", mock_gemini_gatekeeper)
+    monkeypatch.setattr("backend.main.call_gemini", mock_gemini_call)
 
     class MockHttpxResponse:
         status_code = 200
         def json(self):
             return {
                 "choices": [
-                    {"message": {"content": "Fakta klinis dari MedGemma GPU di Modal."}}
+                    {"message": {"content": "Fakta klinis dari MedGemma GPU di Modal: Luka operasi SC bersih tanpa eritema."}}
                 ]
             }
 
@@ -581,8 +598,14 @@ def test_modal_inference_success(monkeypatch):
 
     payload = {
         "chatHistory": [
-            {"role": "user", "content": "Perut kembung pada kehamilan 10 minggu."}
-        ]
+            {
+                "role": "user",
+                "content": "Bekas luka caesar saya terasa agak gatal dan kemerahan sedikit.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
     }
     response = client.post("/api/chat", json=payload)
     assert response.status_code == 200
@@ -621,11 +644,13 @@ def test_streaming_clinic_faq():
     assert '"done": true' in body
 
 def test_streaming_medical_modal_vllm(monkeypatch):
-    """Verify that MedGemma extracts clinical facts in background and Persona Refiner streams live."""
+    """Verify that MedGemma extracts clinical facts for non-USG clinical image and Persona Refiner streams live."""
     monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
     monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
 
     async def mock_call_gemini(prompt, content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
         return "MEDICAL"
 
     monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
@@ -635,7 +660,7 @@ def test_streaming_medical_modal_vllm(monkeypatch):
         def json(self):
             return {
                 "choices": [
-                    {"message": {"content": "• Evaluasi Klinis: Kondisi mual muntah trimester pertama."}}
+                    {"message": {"content": "• Evaluasi Klinis: Ruam kulit prurigo kehamilan."}}
                 ]
             }
 
@@ -661,7 +686,7 @@ def test_streaming_medical_modal_vllm(monkeypatch):
             @staticmethod
             async def generate_content_stream(**kwargs):
                 async def _gen():
-                    chunks = ["Halo Mommy, ", "terkait mual di trimester pertama, ", "ini wajar ya."]
+                    chunks = ["Halo Mommy, ", "terkait ruam kulit kemerahan, ", "ini dapat berupa ruam kehamilan ya."]
                     for c in chunks:
                         yield MockChunk(c)
                 return _gen()
@@ -673,8 +698,14 @@ def test_streaming_medical_modal_vllm(monkeypatch):
 
     payload = {
         "chatHistory": [
-            {"role": "user", "content": "Mual dan muntah di pagi hari."}
+            {
+                "role": "user",
+                "content": "Ada ruam kemerahan dan gatal di perut hamil trimester 3.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
         ],
+        "hasImage": True,
         "stream": True
     }
     response = client.post("/api/chat", json=payload)
@@ -682,9 +713,276 @@ def test_streaming_medical_modal_vllm(monkeypatch):
     assert "text/event-stream" in response.headers["content-type"]
     body = response.text
     assert "Halo Mommy" in body
-    assert "trimester pertama" in body
+    assert "ruam" in body
     assert '"done": true' in body
     assert '"provider": "modal_medgemma"' in body
+
+def test_text_only_medical_query_bypasses_modal(monkeypatch):
+    """
+    Verify text-only medical query bypasses Modal (zero GPU call) and executes single-pass
+    Gemini direct medical flow with provider set to gemini_direct_medical.
+    """
+    class ExplodingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            raise AssertionError("Modal HTTP client must NEVER be called for text-only queries!")
+
+    monkeypatch.setattr("httpx.AsyncClient", ExplodingClient)
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "GATEKEEPER" in prompt or "klasifikasi triage" in prompt:
+            return "MEDICAL"
+        return "Halo Mommy, kram perut ringan trimester 1 sering terjadi akibat peregangan ligamen rahim."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    # 1. Synchronous test
+    payload_sync = {
+        "chatHistory": [
+            {"role": "user", "content": "Perut kram ringan di trimester 1 apakah wajar?"}
+        ]
+    }
+    res_sync = client.post("/api/chat", json=payload_sync)
+    assert res_sync.status_code == 200
+    data_sync = res_sync.json()
+    assert data_sync["meta"]["provider"] == "gemini_direct_medical"
+    assert "kram perut ringan" in data_sync["content"]
+
+    # 2. Streaming SSE test
+    class MockChunk:
+        def __init__(self, text):
+            self.text = text
+
+    class MockGenAiAio:
+        class models:
+            @staticmethod
+            async def generate_content_stream(**kwargs):
+                async def _gen():
+                    chunks = ["Halo Mommy, ", "kram perut ringan trimester 1 wajar ya."]
+                    for c in chunks:
+                        yield MockChunk(c)
+                return _gen()
+
+    class MockGenAiClient:
+        aio = MockGenAiAio()
+
+    monkeypatch.setattr("backend.main.genai_client", MockGenAiClient)
+
+    payload_stream = {
+        "chatHistory": [
+            {"role": "user", "content": "Perut kram ringan di trimester 1 apakah wajar?"}
+        ],
+        "stream": True
+    }
+    res_stream = client.post("/api/chat", json=payload_stream)
+    assert res_stream.status_code == 200
+    assert "text/event-stream" in res_stream.headers["content-type"]
+    body_stream = res_stream.text
+    assert '"provider": "gemini_direct_medical"' in body_stream
+    assert "kram perut ringan" in body_stream
+
+def test_usg_image_query_redirection_to_clinic(monkeypatch):
+    """
+    Verify uploaded USG image query redirects to physical clinic consultation with dr. Kemas Anhar,
+    supplies schedule and reservation link, sets provider to usg_clinic_guidance, and never calls Modal.
+    """
+    class ExplodingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            raise AssertionError("Modal HTTP client must NEVER be called for USG images!")
+
+    monkeypatch.setattr("httpx.AsyncClient", ExplodingClient)
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "USG"
+        return (
+            "Halo Mommy, sistem AI kami tidak membaca foto hasil USG ya. "
+            "Silakan periksa langsung ke dr. Kemas Anhar, SpOG, MARS di Klinik Arissa (Senin – Sabtu, 20:00 – 22:00 WIB). "
+            "Reservasi: https://wa.me/6281274624399"
+        )
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    # 1. Synchronous test
+    payload_sync = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Tolong baca hasil foto USG kehamilan 20 minggu ini dok.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    res_sync = client.post("/api/chat", json=payload_sync)
+    assert res_sync.status_code == 200
+    data_sync = res_sync.json()
+    assert data_sync["meta"]["provider"] == "usg_clinic_guidance"
+    assert "dr. Kemas Anhar" in data_sync["content"]
+    assert "20:00 – 22:00 WIB" in data_sync["content"]
+    assert "https://wa.me/6281274624399" in data_sync["content"]
+
+    # 2. Streaming SSE test
+    class MockChunk:
+        def __init__(self, text):
+            self.text = text
+
+    class MockGenAiAio:
+        class models:
+            @staticmethod
+            async def generate_content_stream(**kwargs):
+                async def _gen():
+                    chunks = [
+                        "Halo Mommy, sistem AI kami tidak membaca foto USG ya. ",
+                        "Silakan jadwalkan konsultasi fisik dengan dr. Kemas Anhar, SpOG, MARS di Klinik Arissa. ",
+                        "Jadwal: Senin – Sabtu, 20:00 – 22:00 WIB. ",
+                        "Reservasi: https://wa.me/6281274624399"
+                    ]
+                    for c in chunks:
+                        yield MockChunk(c)
+                return _gen()
+
+    class MockGenAiClient:
+        aio = MockGenAiAio()
+
+    monkeypatch.setattr("backend.main.genai_client", MockGenAiClient)
+
+    payload_stream = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Hasil foto USG janin saya seperti ini apakah normal?",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True,
+        "stream": True
+    }
+    res_stream = client.post("/api/chat", json=payload_stream)
+    assert res_stream.status_code == 200
+    assert "text/event-stream" in res_stream.headers["content-type"]
+    body_stream = res_stream.text
+    assert '"provider": "usg_clinic_guidance"' in body_stream
+    assert "dr. Kemas Anhar" in body_stream
+    assert "https://wa.me/6281274624399" in body_stream
+
+def test_non_usg_clinical_image_routes_to_modal_and_refiner(monkeypatch):
+    """
+    Verify non-USG clinical image (e.g. skin rash or surgical incision) invokes Modal MedGemma
+    inference and then refines output via Gemini Persona Refiner.
+    """
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    modal_called = False
+    refiner_called = False
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        nonlocal refiner_called
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
+        if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
+            return "MEDICAL"
+        if "ArisMom AI" in prompt or "REFINER" in prompt or "clinical_facts" in str(user_content):
+            refiner_called = True
+            return "Halo Mommy, bekas luka jahitan operasi caesar tampak bersih tanpa tanda infeksi ya."
+        return "Respon medis umum."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockHttpxResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "• Observasi: Insisi transversal Pfannenstiel intake, eritema minimal."}}
+                ]
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, url, **kwargs):
+            nonlocal modal_called
+            modal_called = True
+            return MockHttpxResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+
+    payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Foto bekas operasi caesar hari ke-7 apakah penyembuhannya normal?",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    assert modal_called is True
+    assert refiner_called is True
+    data = response.json()
+    assert data["meta"]["provider"] == "modal_medgemma"
+    assert "caesar" in data["content"] or "Mommy" in data["content"]
+
+def test_other_non_clinical_image_flow(monkeypatch):
+    """Verify non-clinical image returns polite guidance without calling Modal."""
+    class ExplodingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            raise AssertionError("Modal must not be called for non-clinical images!")
+
+    monkeypatch.setattr("httpx.AsyncClient", ExplodingClient)
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "OTHER_NON_CLINICAL"
+        return "Bukan foto klinis."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Ini foto pemandangan di dekat rumah saya.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["meta"]["provider"] == "general_chat"
+    assert "bukan foto klinis" in data["content"].lower()
+
 
 
 
