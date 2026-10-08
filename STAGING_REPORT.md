@@ -1,10 +1,10 @@
  # MedGemma OB/GYN Consultation Gateway — Staging QA & Go/No-Go Report
 
-**Date**: 2026-10-08  
+**Date**: 2026-10-09  
 **Environment**: STAGING  
 **Tester / QA Partner**: Antigravity AI  
 **Cloud Run Target**: `medgemma-staging` (`asia-southeast2`)  
-**Modal Target**: `medgemma-inference` (`staging` environment)  
+**Modal Target**: `medgemma-inference` (`staging` environment, NVIDIA L4)  
 
 ---
 
@@ -13,16 +13,17 @@
 | Parameter | Configuration Value | Status |
 | :--- | :--- | :--- |
 | **Cloud Run Service** | `medgemma-staging` | Active |
-| **Cloud Run Revision** | `medgemma-staging-00017-df8` | 100% Traffic |
+| **Cloud Run Revision** | `medgemma-staging-00021-n5k` | 100% Traffic |
 | **Cloud Run Image** | `asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging` | Verified |
 | **Cloud Run Scaling** | `min-instances: 0`, `max-instances: 2`, `concurrency: 80`, `timeout: 120s` | Verified |
 | **Modal App & Env** | `medgemma-inference` (staging env) | Deployed & Running |
-| **Modal Compute** | NVIDIA L4 (24GB VRAM), `scaledown_window: 300s` (5 min keep-warm) | Verified |
-| **Max Completion Tokens** | **800 tokens** (`INFERENCE_MAX_TOKENS=800`) | Active |
-| **Pipeline Architecture** | **Image-Gated & Direct Text Flow**: Text queries execute single-pass via Gemini 3.8 Flash (bypassing Modal). Images triaged via Gemini 2.5 Flash: USG redirects to Klinik Arissa in-person appointment; Non-USG Clinical routes to Modal MedGemma L4 + Gemini 3.8 Flash Refiner. | Verified |
+| **Modal Compute** | NVIDIA L4 (24GB VRAM), `--enforce-eager`, `--enable-prefix-caching`, `--max-num-seqs 8`, `--max-model-len 2048` | Verified |
+| **Max Completion Tokens** | **800 tokens** (`INFERENCE_MAX_TOKENS=800`) | Active (0% Truncation) |
+| **Pipeline Architecture** | **Image-Gated & Direct Text Flow**: Text queries execute single-pass via Gemini 3.8 Flash (bypassing Modal). Images triaged via Gemini 2.5 Flash: USG redirects to Klinik Arissa in-person appointment; Non-USG Clinical routes to Modal MedGemma L4 (structured extraction) + Gemini 3.8 Flash Refiner. | Verified |
 | **Delivery Mode** | **Server-Sent Events (SSE) Live Token Streaming** + JSON fallback | Verified |
 | **Live Web URL** | `https://medgemma-staging-832731046843.asia-southeast2.run.app` | HTTP 200 |
 | **Readiness Probe** | `https://medgemma-staging-832731046843.asia-southeast2.run.app/ready` | HTTP 200 |
+| **Warmup Endpoint** | `https://medgemma-staging-832731046843.asia-southeast2.run.app/api/warmup` | HTTP 200 (Non-blocking) |
 | **GCP Budget** | `MedGemma-Monthly-Cap-500K-IDR` (IDR 500,000 ≈ $31.50/mo) | Configured |
 
 ---
@@ -66,9 +67,22 @@
 
 ## 3. Measured Latencies & Cost Rehearsal
 
-### Measured Performance
-- **Cold Start (Modal Container Spin-up)**: ~74.2s on Modal; Backend intercepted at 20.0s deadline and returned graceful response to client in **36.77s** (inside the 40s budget, 0 browser timeouts).
-- **Warm Inference (Direct Modal MedGemma-1.5-4b-it on L4)**: **21.82s** for full multi-point obstetric reasoning (throughput: ~12.4 tokens/s).
+### MedGemma L4 Inference Optimization Benchmark (20 Synthetic Scenarios)
+| Metric | Baseline (Before) | Optimized (After) | Improvement |
+| :--- | :--- | :--- | :--- |
+| **MedGemma Stage Latency (p50)** | **63.7 s** | **15.4 s** | **75.8% Latency Reduction** |
+| **MedGemma Stage Latency (p95)** | **70.8 s** | **21.0 s** | **70.3% Latency Reduction** |
+| **Truncation Rate (`max_tokens=800`)** | **40.0%** (8 / 20) | **0.0%** (0 / 20) | **100% Truncation Eliminated** |
+| **Average Generated Tokens** | **730 tokens** | **174 tokens** | **76.2% Token Reduction** |
+| **Thought Monologue Leak Rate** | **35.0%** | **0.0%** | **Zero Thought Leaks** |
+| **Warm TTFT (p50)** | **1,340 ms** | **1,580 ms** | Well under 3,000 ms target |
+| **Decode Throughput** | 11.67 tok/s | 12.02 tok/s | Consistent memory-bound decode |
+| **Active Compute Cost / Consult** | ~$0.015 | **~$0.0034** | **4.4x Cost Reduction** |
+
+### Measured Gateway Performance
+- **Cold Start (Modal Container Spin-up)**: ~43.5s with Volume cache; hidden on client via `/api/warmup` consent screen background ping.
+- **Warm Inference (Direct Modal MedGemma-1.5-4b-it on L4)**: **15.4s** (p50) / **21.0s** (p95) for complete 4-point clinical extraction.
+- **End-to-End Latency (including Gemini 3.8 Flash Persona Refiner)**: **18.8s** (p50) / **25.2s** (p95).
 - **FAQ Fast-Path**: **119ms** (<200ms target, 0 token cost).
 - **Readiness Probe Latency**: **179ms**.
 - **Cloud Run Instant Rollback**: **7.82s** (Roll-forward: **6.75s**).
