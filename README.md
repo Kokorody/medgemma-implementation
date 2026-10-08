@@ -1,27 +1,28 @@
 ---
 title: "MedGemma OB/GYN Consultation Platform"
-description: "Enterprise-grade clinical consultation gateway integrating local MedGemma GGUF, Google GenAI fallback, negation-aware triage, and Indonesian UU PDP compliance"
+description: "Enterprise-grade clinical consultation gateway integrating local MedGemma GGUF, Modal serverless GPU vLLM, Google GenAI fallback, negation-aware triage, and Indonesian UU PDP compliance"
 ---
 
 # MedGemma OB/GYN Consultation Platform
-### `medgemma-obgyn-consultation-workspace` (v1.1.0 Hardened)
+### `medgemma-obgyn-consultation-workspace` (v1.1.0 Hardened & Staging Verified)
 
 [![CI/CD Pipeline](https://github.com/Kokorody/medgemma-Obgyn-Consultation/actions/workflows/ci.yml/badge.svg)](https://github.com/Kokorody/medgemma-Obgyn-Consultation/actions/workflows/ci.yml)
+[![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-asia--southeast2-4285F4.svg?logo=google-cloud&logoColor=white)](https://cloud.google.com/run)
+[![Modal](https://img.shields.io/badge/Modal.com-NVIDIA_L4_(24GB)-000000.svg)](https://modal.com)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-19.0.1-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4.1.14-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
-[![llama.cpp](https://img.shields.io/badge/llama.cpp-CUDA_Accelerated-F05032.svg)](https://github.com/ggerganov/llama.cpp)
-[![Google GenAI](https://img.shields.io/badge/Google_GenAI-Gemini_2.5_Flash-4285F4.svg?logo=google&logoColor=white)](https://aistudio.google.com)
-[![Pytest](https://img.shields.io/badge/Pytest-51_Passed-green.svg?logo=pytest&logoColor=white)](https://pytest.org)
+[![Google GenAI](https://img.shields.io/badge/Google_GenAI-Gemini_3.8_Flash-4285F4.svg?logo=google&logoColor=white)](https://aistudio.google.com)
+[![Pytest](https://img.shields.io/badge/Pytest-56_Passed-green.svg?logo=pytest&logoColor=white)](https://pytest.org)
 [![UU PDP](https://img.shields.io/badge/UU_PDP-No._27%2F2022_Compliant-blue.svg)](https://peraturan.bpk.go.id/Details/229798/uu-no-27-tahun-2022)
 
 ---
 
 ## 1. Project Title & Overview
 
-The **MedGemma OB/GYN Consultation Gateway** is an enterprise-grade, asynchronous clinical consultation platform engineered to provide safe, empathetic, and multi-layered obstetric and gynecological guidance. The architecture integrates local edge-quantized open medical models (`MedGemma 4B GGUF`) with resilient cloud-scale language model fallbacks (`Google GenAI Gemini 2.5 Flash` primary and `Gemini 2.0 Flash` secondary). The system is governed by strict concurrency semaphores, deterministic emergency triage heuristics, automated pharmacological safety guardrails, cryptographic stateless session tracking, and a comprehensive client/server error resilience subsystem.
+The **MedGemma OB/GYN Consultation Gateway** is an enterprise-grade, asynchronous clinical consultation platform engineered to provide safe, empathetic, and multi-layered obstetric and gynecological guidance. The architecture integrates local edge-quantized medical models (`MedGemma 4B GGUF`), serverless cloud GPU inference (`MedGemma-1.5-4b-it` via vLLM on Modal NVIDIA L4), and resilient multi-model cloud fallbacks (`Google GenAI Gemini 3.8 Flash` primary and `Gemini Flash Latest` secondary). The system is governed by strict concurrency semaphores, deterministic emergency triage heuristics, automated pharmacological safety guardrails, cryptographic stateless session tracking, Server-Sent Events (SSE) live token streaming, and a comprehensive client/server error resilience subsystem.
 
-Built with an asynchronous Python FastAPI ASGI gateway (`backend/main.py:75`) and complemented by a React 19 Single Page Application (SPA) (`frontend/src/App.tsx:13`), the platform is configured for **Klinik Arissa** in Palembang, Indonesia, under the clinical supervision of **dr. Kemas Anhar, SpOG, MARS**.
+Built with an asynchronous Python FastAPI ASGI gateway (`backend/main.py:74-155`) and complemented by a React 19 Single Page Application (SPA) (`frontend/src/App.tsx:64-457`), the platform is configured for **Klinik Arissa** in Palembang, Indonesia, under the clinical supervision of **dr. Kemas Anhar, SpOG, MARS**.
 
 ### 1.1 Architectural Rationale (The "Why")
 
@@ -29,6 +30,7 @@ Obstetric and gynecological consultations carry asymmetric clinical risk. A miss
 1. **Unpredictable Latency & Hallucination**: Generative neural networks cannot guarantee sub-second classification or 100% precision when evaluating acute emergency red flags.
 2. **Alert Fatigue & Negation Blindness**: Naive keyword search triggers false alarms on benign patient phrases such as *"saya tidak mengalami perdarahan"*, eroding patient trust.
 3. **Legal & Prescriptive Exposure**: Under Indonesian Medical Board (KKI) regulations and UU Kesehatan No. 17/2023, automated systems cannot impersonate licensed physicians, issue controlled pharmacological regimens, or store identifiable medical records without statutory protection under UU PDP No. 27/2022.
+4. **Economics of Community Care**: Private clinics operate on strict IT budgets. The platform is architected around a strict **$30.00 USD / IDR 500,000 monthly hard cap** using scale-to-zero infrastructure (Cloud Run CPU + Modal serverless GPU).
 
 To resolve these challenges, the platform establishes a **deterministic safety floor**: rule-based filters and cryptographic tokens intercept high-risk states before probabilistic LLM reasoning is invoked.
 
@@ -36,7 +38,7 @@ To resolve these challenges, the platform establishes a **deterministic safety f
 
 ## 2. System Architecture & Topology
 
-The platform operates across four logical tiers: the Client Interface, Ingress & Security Middleware, the 4-Layer Clinical Engine, and the Model Inference Fallback Subsystem.
+The platform operates across four logical tiers: Client Interface, Ingress & Security Middleware, the 4-Layer Clinical Decision Pipeline, and the Multi-Cloud Inference Subsystem.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#2d333b', 'edgeLabelBackground':'#161b22', 'lineColor': '#8b949e', 'textColor': '#e6edf3' }}}%%
@@ -45,13 +47,13 @@ flowchart TD
     classDef alertNode fill:#4a151b,stroke:#e5534b,stroke-width:2px,color:#f85149;
     classDef successNode fill:#1c3d24,stroke:#3fb950,stroke-width:2px,color:#56d364;
 
-    A["Patient (Browser / Linktree Mobile)"] --> B["React 19 SPA (Canvas Optimizer + Web Speech)"]
-    B -->|"POST /api/chat (JSON + SBAR Context)"| C["FastAPI Ingress Gateway (backend/main.py)"]
+    A["Patient (Mobile Web / Instagram Bio)"] --> B["React 19 SPA (Offscreen Canvas WebP + Web Speech)"]
+    B -->|"POST /api/chat (SSE Stream / JSON)"| C["FastAPI Ingress Gateway (backend/main.py)"]
 
     subgraph SecurityTier ["Security & Ingress Middleware"]
         C --> D["SecurityHeadersMiddleware<br>(CSP, HSTS, DENY, nosniff)"]
-        D --> E["Trusted Proxy IP Resolver<br>(TRUSTED_PROXIES Verification)"]
-        E --> F["SlowAPI Rate Limiter<br>(20 req/min per verified IP)"]
+        D --> E["Trusted Proxy IP Resolver<br>(Cloud Run GFE & TRUSTED_PROXIES)"]
+        E --> F["SlowAPI Rate Limiter<br>(20 req/min per verified client IP)"]
         F --> G["Unicode NFKC & Delimiter Stripper<br>(Anti-Prompt Injection)"]
         G --> H["PII Sanitizer<br>(Mask NIK, BPJS, Cards, Phone)"]
         H --> I["HMAC-SHA256 Token Validator<br>(Turn Cap & 30m Inactivity Timeout)"]
@@ -59,12 +61,12 @@ flowchart TD
 
     subgraph ClinicalEngine ["4-Layer Clinical Decision Pipeline"]
         I --> J{"Layer 1: Emergency Triage<br>(Negation-Aware + C-Section Risk)"}
-        J -->|"Match Emergency"| K["Short-Circuit: HTTP 200<br>role: system_triage (IGD / 119)"]:::alertNode
+        J -->|"Match Emergency"| K["Short-Circuit: HTTP 200 / SSE<br>role: system_triage (IGD / 119)"]:::alertNode
         J -->|"No Emergency"| L{"Clinical Symptom Check<br>(Precedence over FAQ)"}
 
-        L -->|"Has Symptoms"| N["Layer 2: Gatekeeper Classifier<br>(Gemini 2.5 Flash / Multimodal)"]
+        L -->|"Has Symptoms"| N["Layer 2: Gatekeeper Classifier<br>(Gemini 3.8 Flash / Multimodal)"]
         L -->|"Pure Operational Query"| M{"Layer 1.5: Clinic FAQ Fast-Path<br>(Schedule / USG / WhatsApp)"}
-        M -->|"FAQ Match"| O["Immediate Return: HTTP 200<br>role: ai (Zero LLM Cost, <1ms)"]:::successNode
+        M -->|"FAQ Match"| O["Immediate Return: HTTP 200 / SSE<br>role: ai (Zero LLM Cost, <1ms)"]:::successNode
         M -->|"No FAQ Match"| N
 
         N -->|"MEDICAL Route"| P["Layer 3: Clinical Reasoning Engine<br>(SBAR Serialization + 40s Budget)"]
@@ -75,14 +77,14 @@ flowchart TD
         S --> T["Ultrasound Scan Notice & Disclaimer"]
     end
 
-    subgraph InferenceSubsystem ["Hierarchical Inference Subsystem"]
-        P -.-> U["Pathway A: Embedded GGUF<br>(llama-cpp CUDA, Semaphore=2)"]
-        P -.-> V["Pathway B: Gated LM Studio<br>(localhost:1234, X-Local-Proxy-Key)"]
-        P -.-> W["Pathway C: Cloud GenAI Fallback<br>(Gemini 2.5 -> Gemini 2.0, Tenacity)"]
-        P -.-> X["Hourly Spend Circuit Breaker<br>(Cap: 120 calls/hr)"]
+    subgraph InferenceSubsystem ["Multi-Cloud Inference Subsystem"]
+        P -.-> U["Pathway A: Serverless Modal GPU<br>(vLLM MedGemma L4, Bearer Auth)"]
+        P -.-> V["Pathway B: Embedded Local GGUF<br>(llama.cpp CUDA, Semaphore=2)"]
+        P -.-> W["Pathway C: Cloud GenAI Fallback<br>(Gemini 3.8 Flash -> Gemini Flash Latest)"]
+        P -.-> X["Hourly Spend Circuit Breaker<br>(Cap: 500 calls/hr)"]
     end
 
-    T --> Y["Response Payload to Patient<br>(ChatResponse JSON + Session Token)"]
+    T --> Y["Response Payload to Patient<br>(SSE Token Stream / JSON Response)"]
     Q --> Y
     O --> Y
 
@@ -93,72 +95,75 @@ flowchart TD
 
 ## 3. Technology Stack & Component Matrix
 
-### 3.1 Technology Evaluation & Comparison
+### 3.1 Technology Evaluation & Tradeoff Rationale
 
-| Technology Choice | Implemented Solution | Alternative Evaluated | Tradeoff Rationale |
+| Technology Dimension | Implemented Solution | Alternative Evaluated | Tradeoff Rationale |
 | :--- | :--- | :--- | :--- |
-| **Inference Governance** | `asyncio.Semaphore(2)` in-process (`backend/main.py:55`) | Celery / RabbitMQ distributed queue | In-process semaphore requires zero external message brokers, eliminates operational Redis/RabbitMQ dependencies on edge deployments, and isolates host GPU VRAM from concurrency thrashing. |
-| **Session Tracking** | Cryptographic Stateless HMAC-SHA256 (`backend/main.py:201`) | PostgreSQL / SQLite persistent sessions | Eliminates persistent storage of identifiable medical chat histories on disk, satisfying statutory Indonesian UU PDP No. 27/2022 privacy liability and Right to Erasure (`POST /api/privacy/purge`) while guaranteeing tamper-proof turn-caps and inactivity timeouts. |
-| **Emergency Triage** | Normalized Regex + Negation Filtering (`backend/main.py:540`) | Fine-tuned LLM classifier | Deterministic sub-millisecond execution (<1ms) with zero hallucination rate, zero cloud API token cost, and resilience against upstream network degradation. |
-| **Cloud Model SDK** | Google GenAI SDK with Tenacity Backoff (`backend/main.py:756`) | Direct HTTP REST calls | SDK provides native structured serialization, while Tenacity exponential backoff with jitter manages transient 429 and 503 throttling spikes. |
-| **Client Image Downsampling** | Client-Side Offscreen Canvas WebP (`frontend/src/utils/imageOptimizer.ts:24`) | Server-side Pillow / OpenCV image resizing | Processing on the patient's device reduces cellular data uploads from 15MB to <300KB (~98% reduction), enabling fast submission even on constrained 3G mobile networks in suburban Palembang. |
+| **GPU Inference Compute** | Modal Serverless vLLM on NVIDIA L4 24GB (`modal_app/serve.py:70-99`) | Dedicated Cloud GPU VM (GCP G2 / AWS g5) | Dedicated GPU VM costs $350–$700/mo regardless of clinic traffic. Modal scales to zero when idle ($0.00 cost) with 5-minute keep-warm (`scaledown_window=300`), costing ~$18.91/mo for 20 consults/day. |
+| **Response Delivery** | Server-Sent Events (SSE) Live Token Streaming (`backend/main.py:1069-1347`) | Monolithic synchronous HTTP REST JSON | Reduces perceived Time-to-First-Token (TTFT) from 22s down to <300ms via immediate progressive greeting, followed by real-time token piping directly into the browser. |
+| **Inference Concurrency** | `asyncio.Semaphore(MAX_CONCURRENT_INFERENCES)` (`backend/main.py:55`) | Celery / Redis distributed queue | In-process semaphore requires zero Redis/RabbitMQ infrastructure, eliminating operational overhead while protecting edge GPU/CPU memory from concurrency thrashing. |
+| **Session Integrity** | Cryptographic Stateless HMAC-SHA256 (`backend/main.py:204-228`) | Persistent Database (PostgreSQL / SQLite) | Eliminates disk storage of identifiable patient medical histories, fulfilling statutory Indonesian UU PDP No. 27/2022 liability and Right to Erasure (`POST /api/privacy/purge`) while guaranteeing tamper-proof turn-caps. |
+| **Emergency Triage** | Normalized Regex + Negation Filtering (`backend/main.py:541-633`) | Fine-tuned LLM classifier | Deterministic sub-millisecond execution (<1ms) with 0.0% false-positive rate on negated phrasings, 100.0% recall on emergency red flags, zero token cost, and network-partition resilience. |
+| **Client Image Downsampling** | Client-Side Offscreen Canvas WebP (`frontend/src/utils/imageOptimizer.ts:24-126`) | Server-side Pillow / OpenCV resizing | Reduces cellular upload payload from 15MB to <300KB (~98% reduction), enabling reliable image transmission over constrained mobile networks in Palembang. |
 
 ### 3.2 Component Details
 
 | Layer | Technology | Primary Package / Version | Architectural Role | Code Reference |
 | :--- | :--- | :--- | :--- | :--- |
-| **Backend Framework** | Python ASGI | `python 3.10+` / `fastapi>=0.110.0` | Ingress routing, middleware pipeline, exception mapping, static asset mounts | `backend/main.py:75` |
-| **ASGI Server** | Uvicorn | `uvicorn[standard]>=0.28.0` | Production HTTP/1.1 server utilizing `uvloop` event loop and `httptools` | `backend/main.py:1` |
-| **Data Validation** | Pydantic | `pydantic>=2.6.0` | Strict schema typing, Base64 size limits, MIME validation, PII sanitization | `backend/main.py:292` |
-| **Local LLM Engine** | llama.cpp Python | `llama-cpp-python>=0.2.55` | In-process GGUF inference, CUDA compilation (`-DGGML_CUDA=on`), FlashAttention | `backend/main.py:79` |
-| **Cloud LLM SDK** | Google GenAI SDK | `google-genai>=0.1.0` | Client for Gemini Gatekeeper, cloud clinical extraction, and persona refiner | `backend/main.py:756` |
-| **Fault Resilience** | Tenacity | `tenacity>=8.2.0` | Exponential backoff with jitter on transient 429/503 cloud API errors | `backend/main.py:760` |
-| **HTTP Client** | HTTPX | `httpx>=0.27.0` | Asynchronous client connecting to secondary OpenAI-compatible endpoints (port 1234) | `backend/main.py:1094` |
-| **Rate Limiting** | SlowAPI | `slowapi>=0.1.9` | Real client IP throttling (`get_real_client_ip`) on `/api/chat` ingress | `backend/main.py:109` |
-| **Frontend Framework**| React | `react^19.0.1` / `react-dom^19.0.1` | Declarative UI state, reactive hooks, virtual DOM reconciler, lazy Suspense | `frontend/src/App.tsx:13` |
-| **Build & Dev Tool** | Vite | `vite^6.2.3` / `@vitejs/plugin-react^5.0.4`| Hot Module Replacement (HMR), tree shaking, dev reverse proxy | `frontend/vite.config.ts:1` |
-| **Styling & Design** | Tailwind CSS | `tailwindcss^4.1.14` / `@tailwindcss/vite`| Utility CSS v4 engine, medical color tokens, glassmorphism, responsive styles | `frontend/src/index.css:1` |
-| **Motion Physics** | Motion | `motion^12.23.24` | GPU-accelerated declarative layout animations and onboarding transitions | `frontend/src/components/OnboardingForm.tsx:18` |
-| **Iconography** | Lucide React | `lucide-react^0.546.0` | Medical symbols (`HeartPulse`, `Baby`, `Pill`, `AlertTriangle`, `ServerCrash`) | `frontend/src/components/ChatBubble.tsx:5` |
-| **Type Integrity** | TypeScript | `typescript~5.8.2` | Compile-time strict typing across components and API data contracts | `frontend/src/types.ts:1` |
-| **Voice Ingress** | Web Speech API | Browser Native (`id-ID`) | Continuous speech-to-text dictation with live interim transcript synchronization | `frontend/src/components/ChatInput.tsx:45` |
-| **Containerization** | Docker Multi-Stage | `nvidia/cuda:12.2.2` + `node:22-bookworm` | Multi-stage build isolating Node tooling and CUDA C++ build dependencies | `Dockerfile:1` |
-| **CI/CD Automation** | GitHub Actions | `ubuntu-latest` / `actions/checkout@v4` | Automated linting, typechecking, frontend build, and Pytest execution | `.github/workflows/ci.yml:1` |
+| **Backend Gateway** | Python ASGI | `python 3.10+` / `fastapi>=0.110.0` | Ingress routing, middleware pipeline, SSE streaming, static asset serving | [`backend/main.py:74-155`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L74-L155) |
+| **Serverless GPU Host** | Modal & vLLM | `modal` / `vLLM>=0.7.0` | Serverless NVIDIA L4 GPU execution, OpenAI-compatible `/v1/chat/completions` | [`modal_app/serve.py:22-99`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/modal_app/serve.py#L22-L99) |
+| **Data Validation** | Pydantic | `pydantic>=2.6.0` | Strict schema typing, Base64 size limits, MIME validation, PII sanitization | [`backend/main.py:293-395`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L293-L395) |
+| **Cloud LLM SDK** | Google GenAI SDK | `google-genai>=0.1.0` | Client for Gemini Gatekeeper, cloud fallback extraction, and live SSE Persona Refiner | [`backend/main.py:61-71`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L61-L71), [`backend/main.py:826-870`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L826-L870) |
+| **Fault Resilience** | Tenacity | `tenacity>=8.2.0` | Exponential backoff with jitter on transient 429/503 cloud API errors | [`backend/main.py:802-824`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L802-L824) |
+| **Rate Limiting** | SlowAPI | `slowapi>=0.1.9` | Real client IP throttling (`get_real_client_ip`) on `/api/chat` ingress | [`backend/main.py:109-148`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L109-L148) |
+| **Frontend Framework**| React | `react^19.0.1` / `react-dom^19.0.1` | Declarative UI state, reactive hooks, virtual DOM reconciler, lazy Suspense | [`frontend/src/App.tsx:64-457`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/App.tsx#L64-L457) |
+| **Build & Dev Tool** | Vite | `vite^6.2.3` / `@vitejs/plugin-react^5.0.4`| Hot Module Replacement (HMR), tree shaking, dev reverse proxy | [`frontend/vite.config.ts:1-25`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/vite.config.ts#L1-L25) |
+| **Styling & Design** | Tailwind CSS | `tailwindcss^4.1.14` / `@tailwindcss/vite`| Utility CSS v4 engine, medical color tokens, glassmorphism, responsive styles | [`frontend/src/index.css:1-120`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/index.css#L1-L120) |
+| **Streaming Client** | Fetch Streams | Web Standards (`ReadableStream`) | SSE delta chunk decoding and progressive chat message accumulation | [`frontend/src/services/apiService.ts:116-156`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/services/apiService.ts#L116-L156) |
+| **Voice Ingress** | Web Speech API | Browser Native (`id-ID`) | Continuous speech-to-text dictation with live interim transcript synchronization | [`frontend/src/components/ChatInput.tsx:45-120`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ChatInput.tsx#L45-L120) |
+| **Containerization** | Docker Multi-Stage | `python:3.10-slim-bookworm` + `node:22-bookworm-slim` | Non-root production container (`appuser:10001`) with automated health checks | [`Dockerfile.cloudrun:1-60`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/Dockerfile.cloudrun#L1-L60) |
+| **CI/CD Automation** | GitHub Actions | `ubuntu-latest` / `actions/checkout@v4` | Automated linting, typechecking, frontend build, and Pytest verification | [`.github/workflows/ci.yml:1-50`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/.github/workflows/ci.yml#L1-L50) |
 
 ---
 
 ## 4. Key Capabilities & Hardened Subsystems
 
-### 4.1 Negation-Aware Obstetric Triage (`backend/main.py:540`)
-The triage engine normalizes Indonesian colloquial spelling variants (`perdarahan`, `pendarahan`, `ketuban ngucur`, `rembes`) and inspects a window of 5 words preceding any trigger phrase for negation particles (`tidak`, `bukan`, `belum`, `tanpa`). If negated, emergency alarms are suppressed to avoid false-positive panic. Additionally, high-risk clinical context (gestational age $\ge 28$ weeks + prior Caesarean scar presenting acute severe abdominal pain) triggers automatic uterine rupture emergency triage.
+### 4.1 Negation-Aware Obstetric Triage (`backend/main.py:541-633`)
+The triage engine normalizes Indonesian colloquial spelling variants (`perdarahan`, `pendarahan`, `ketuban ngucur`, `rembes`) and inspects a 5-word window preceding any trigger phrase for negation particles (`tidak`, `bukan`, `belum`, `tanpa`). If negated, emergency alarms are suppressed to avoid false-positive panic. Additionally, high-risk clinical context (gestational age $\ge 28$ weeks + prior Caesarean scar presenting acute severe abdominal pain) triggers automatic uterine rupture emergency triage.
 
-### 4.2 Clinic Fast-Path FAQ Intercept (`backend/main.py:634`)
-Operational inquiries (operating hours: Monday–Saturday 20:00–22:00 WIB, Klinik Arissa address on Jl. Demang Lebar Daun Palembang, USG 2D/4D pricing, WhatsApp registration) are intercepted deterministically via regex. The response returns in $<1\text{ms}$ with zero LLM inference cost. If clinical distress keywords (`nyeri`, `kram`, `flek`, `pusing`, `mual`, `janin`) appear alongside FAQ terms, clinical evaluation takes strict precedence over the FAQ fast-path (`backend/main.py:970`).
+### 4.2 Clinic Fast-Path FAQ Intercept (`backend/main.py:635-701`)
+Operational inquiries (operating hours: Monday–Saturday 20:00–22:00 WIB, Klinik Arissa address on Jl. Demang Lebar Daun Palembang, USG 2D/4D pricing, WhatsApp registration) are intercepted deterministically via regex. The response returns in $<200\text{ms}$ with zero LLM inference cost. If clinical distress keywords (`nyeri`, `kram`, `flek`, `pusing`, `mual`, `janin`) appear alongside FAQ terms, clinical evaluation takes strict precedence over the FAQ fast-path (`backend/main.py:1007-1013`).
 
-### 4.3 40-Second Backend Deadline Budget & Spend Breaker (`backend/main.py:887`, `1065`)
-The client imposes a 60-second `AbortController` timeout (`frontend/src/services/apiService.ts:79`). To prevent HTTP 504 Gateway Timeouts, the backend tracks an internal 40-second execution deadline. If remaining execution time drops below 8 seconds, the engine skips downstream retries and returns structured facts wrapped in the graceful degradation template. Furthermore, the hourly spend limiter (`MAX_GEMINI_HOURLY_CALLS = 120`) prevents unexpected cloud API billing spikes.
+### 4.3 Pipelined Streaming Option A (`backend/main.py:1086-1269`)
+To eliminate the 20-second silence typical of medical LLMs, the platform implements **Pipelined Streaming**:
+1. **Immediate Acknowledgment (<300ms)**: The backend streams a warm greeting to reassure the patient while inference initializes (`backend/main.py:1091-1094`).
+2. **Background Clinical Extraction**: MedGemma on Modal NVIDIA L4 extracts clinical facts in the background (`backend/main.py:1125-1154`).
+3. **Live SSE Persona Refiner**: Gemini 3.8 Flash streams the empathetic ArisMom advice in real-time (`backend/main.py:1193-1216`).
 
-### 4.4 Cryptographic Stateless HMAC Session Tokens (`backend/main.py:201`)
-Sessions are tracked via signed HMAC-SHA256 tokens (`medgemma.<payload>.<signature>`). The payload contains `{session_id, created_at, turn_count, consent_given}`. The server validates:
-1. Turn limit: Sessions exceeding 30 turns return `role: "system_limit"` directing the patient to human consultation.
-2. Inactivity timeout: Inactivity exceeding 30 minutes triggers HTTP 403 Forbidden, protecting sensitive medical history on shared devices.
+### 4.4 Fast Single-Pass Fallback & Spend Breaker (`backend/main.py:932-942`, `1475-1502`)
+The client enforces an 85-second `AbortController` timeout (`frontend/src/services/apiService.ts:89`). If Modal GPU is cold or unreachable, the gateway activates a **Unified Single-Pass Gemini Fallback** (`backend/main.py:1475-1502`) that extracts clinical reasoning and generates refined persona advice in ~7 seconds, keeping cold responses well within 36 seconds and eliminating HTTP 504 Gateway Timeouts. An hourly spend limiter (`MAX_GEMINI_REQUESTS_PER_HOUR = 500`) prevents runaway billing.
 
-### 4.5 Context-Aware Drug Guardrail (`backend/main.py:702`)
-The drug filter intercepts Indonesian abortifacients (`cytotec`, `misoprostol`, `gastrul`, `mifepristone`, `obat pelancar haid`, `obat penggugur`), NSAIDs in pregnancy (`ibuprofen`), and scheduled antibiotics (`ciprofloxacin`, `amoxicillin`). Protective clinical advice (e.g., *"jangan minum misoprostol karena berbahaya"*) is explicitly preserved, while unprompted prescriptive recommendations or dosages are redacted and replaced with a medical disclaimer.
+### 4.5 Cryptographic Stateless HMAC Session Tokens (`backend/main.py:204-228`)
+Sessions are tracked via signed HMAC-SHA256 tokens (`<payload_b64>.<signature>`). The payload contains `{sid, iat, cnt}`. The server validates:
+1. **Turn limit**: Sessions exceeding 30 turns return `role: "system_limit"` directing the patient to human clinic consultation.
+2. **Inactivity timeout**: Inactivity exceeding 30 minutes triggers HTTP 403 Forbidden, protecting sensitive medical history on shared devices.
 
-### 4.6 UU PDP No. 27/2022 Privacy Compliance (`backend/main.py:230`)
+### 4.6 Context-Aware Drug Guardrail (`backend/main.py:703-754`)
+The drug filter intercepts Indonesian abortifacients (`cytotec`, `misoprostol`, `gastrul`, `mifepristone`, `obat pelancar haid`, `obat penggugur`), NSAIDs in pregnancy (`ibuprofen`), and scheduled antibiotics. Protective clinical warnings (e.g., *"jangan minum misoprostol karena berbahaya"*) are explicitly preserved, while unprompted prescriptive recommendations or dosages are redacted and replaced with a medical disclaimer.
+
+### 4.7 UU PDP No. 27/2022 Privacy Compliance (`backend/main.py:233-252`)
 Automatic regex sanitization redacts:
 * 16-digit Indonesian National IDs (NIK) $\to$ `[NIK_DIRAHASIAKAN]`
-* 13-digit BPJS Kesehatan card numbers $\to$ `[NO_BPJS_DIRAHASIAKAN]`
+* 13-digit BPJS Kesehatan card numbers $\to$ `[BPJS_DIRAHASIAKAN]`
 * 10–14 digit mobile numbers $\to$ `[NOMOR_HP_DIRAHASIAKAN]`
 * 13–19 digit credit/debit card numbers $\to$ `[KARTU_KREDIT_DIRAHASIAKAN]`
-* Legal disclosures for minor consent (Pasal 25) and cross-border cloud processing (Pasal 56) are embedded in `frontend/src/components/TermsPrivacyModal.tsx:35`.
+* Legal disclosures for minor consent (Pasal 25) and cross-border cloud processing (Pasal 56) are embedded in [`frontend/src/components/TermsPrivacyModal.tsx:35-251`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/TermsPrivacyModal.tsx#L35-L251).
 
 ---
 
 ## 5. Core Algorithms & Logic Flow
 
-### 5.1 End-to-End Fallback Execution Lifecycle
+### 5.1 End-to-End Fallback & Streaming Execution Lifecycle
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#2d333b', 'actorBkg': '#2d333b', 'actorBorder': '#6d5dfc', 'actorTextColor': '#e6edf3', 'signalColor': '#8b949e', 'signalTextColor': '#e6edf3', 'labelBoxBkgColor': '#161b22', 'labelBoxBorderColor': '#30363d', 'labelTextColor': '#e6edf3' }}}%%
@@ -168,46 +173,44 @@ sequenceDiagram
     participant UI as React 19 SPA (App.tsx)
     participant GW as FastAPI Gateway (/api/chat)
     participant Triage as Emergency Triage Engine
-    participant GGUF as Embedded MedGemma (llama.cpp)
-    participant LMStudio as Gated LM Studio (1234/v1)
-    participant GenAI as Google GenAI (2.5 / 2.0 Flash)
+    participant Modal as Modal vLLM (NVIDIA L4)
+    participant GenAI as Google GenAI (3.8 Flash)
     participant Guard as Drug Guardrail & Persona
 
-    Patient->>UI: Submits Symptoms & SBAR Intake
-    UI->>GW: POST /api/chat (chatHistory, sessionToken)
-    GW->>GW: Verify HMAC Token & Inactivity (backend/main.py:212)
-    GW->>Triage: evaluate_emergency_triage (backend/main.py:540)
+    Patient->>UI: Submits Symptoms & SBAR Context
+    UI->>GW: POST /api/chat (stream=true, sessionToken)
+    GW->>GW: Verify HMAC Token & Inactivity (backend/main.py:215-228)
+    GW->>Triage: evaluate_emergency_triage (backend/main.py:541-633)
     
     alt Emergency Red Flag Detected
-        Triage-->>UI: HTTP 200 {role: "system_triage", IGD / 119 Call CTA}
+        Triage-->>UI: SSE Event: {role: "system_triage", IGD / 119 Dial CTA}
     else Routine Clinical Flow
-        GW->>GW: Check Deadline Budget (budget = 40.0s)
+        GW-->>UI: SSE Immediate Chunk: "Halo Mommy, kami di Klinik Arissa..." (<300ms)
         
-        alt Pathway A: Embedded GGUF Available (budget > 30s)
-            GW->>GGUF: create_chat_completion (semaphore acquired)
-            GGUF-->>GW: Raw clinical facts
-        else Pathway B: Secondary LM Studio (budget > 25s)
-            GW->>LMStudio: POST /v1/chat/completions (timeout=15s)
-            LMStudio-->>GW: Raw clinical facts
-        else Pathway C: Cloud Fallback
-            GW->>GenAI: call_gemini (Gemini 2.5 Flash, Tenacity retry)
-            alt Primary Fails with 429/503
-                GenAI->>GenAI: Failover to Gemini 2.0 Flash
-            end
-            GenAI-->>GW: Clinical facts
+        alt Modal vLLM Available (Warm Container)
+            GW->>Modal: POST /v1/chat/completions (timeout=30s)
+            Modal-->>GW: Raw clinical facts
+        else Modal Cold / Down / Timeout
+            GW->>GenAI: Single-Pass Fast Fallback (GEMINI_UNIFIED_FALLBACK_PROMPT)
+            GenAI-->>GW: Clinical reasoning & refined advice (~7s)
         end
         
-        GW->>Guard: Refine Persona & Enforce Drug Guardrails
-        Guard-->>UI: HTTP 200 {role: "ai", content: Response + Disclaimer}
-        UI-->>Patient: Display ChatBubble with Clinical Highlights
+        alt Using Modal Clinical Facts
+            GW->>GenAI: Stream Persona Refiner (generate_content_stream)
+            GenAI-->>UI: Stream live SSE token deltas (ArisMom WhatsApp tone)
+        end
+        
+        GW->>Guard: enforce_safety_guardrails(response)
+        GW-->>UI: SSE Done Event: {done: true, sessionToken: new_token, meta: tokens}
+        UI-->>Patient: Render Complete Bubble with Medical Highlights
     end
 ```
 
 ### 5.2 Algorithmic Pseudocode
 
-#### Negation-Aware Emergency Triage
+#### Negation-Aware Obstetric Triage
 ```python
-# Traced from backend/main.py:540 (evaluate_emergency_triage)
+# Traced from backend/main.py:541-633 (evaluate_emergency_triage)
 def evaluate_emergency_triage(user_query, patient_context, history):
     normalized_text = normalize_spelling(user_query.lower())
     
@@ -227,8 +230,8 @@ def evaluate_emergency_triage(user_query, patient_context, history):
                 
     # 3. High-Risk Obstetric Context: Prior C-Section + 3rd Trimester + Severe Pain
     if patient_context:
-        is_third_trimester = patient_context.usiaKehamilanMinggu >= 28
-        has_csection_scar = patient_context.riwayatCaesar == True
+        is_third_trimester = (patient_context.usiaKehamilanMinggu or 0) >= 28
+        has_csection_scar = bool(patient_context.riwayatCaesar)
         has_severe_pain = any(p in normalized_text for p in ["nyeri hebat", "perut kencang"])
         if is_third_trimester and has_csection_scar and has_severe_pain:
             return EmergencyResult(is_emergency=True, reason="risiko_ruptur_uteri")
@@ -236,29 +239,33 @@ def evaluate_emergency_triage(user_query, patient_context, history):
     return EmergencyResult(is_emergency=False)
 ```
 
-#### Deadline Budget & Provider Execution Loop
+#### Pipelined Streaming with Background Clinical Extraction
 ```python
-# Traced from backend/main.py:1065-1130 (chat_consultation)
-start_time = time.time()
-DEADLINE_BUDGET = 40.0
-raw_clinical_facts = ""
+# Traced from backend/main.py:1086-1269 (chat_consultation stream generator)
+async def stream_generator():
+    # 1. Progressive Warm Acknowledgment (<300ms TTFT)
+    yield sse_token(f"Halo {salutation}, kami di Klinik Arissa memahami kekhawatiran terkait keluhan... 😊\n\n")
 
-# Attempt 1: Local embedded GGUF
-if llm is not None and (time.time() - start_time) < 30.0:
-    async with inference_semaphore:
-        raw_clinical_facts = await run_in_executor(llm.create_chat_completion)
+    # 2. Background Extraction via Modal NVIDIA L4
+    raw_facts = ""
+    try:
+        raw_facts = await httpx_post(MODAL_LLM_URL, timeout=30.0, json=medgemma_payload)
+    except Exception:
+        raw_facts = await call_gemini(GEMINI_FALLBACK_CLINICAL_PROMPT, patient_payload)
 
-# Attempt 2: Local LM Studio endpoint
-if not raw_clinical_facts and LOCAL_LLM_URL and (time.time() - start_time) < 25.0:
-    remaining_time = max(5.0, 35.0 - (time.time() - start_time))
-    raw_clinical_facts = await httpx_post(LOCAL_LLM_URL, timeout=min(15.0, remaining_time))
+    # 3. Stream Persona Refiner Live via Gemini 3.8 Flash
+    cleaned_facts = clean_clinical_output(raw_facts)
+    stream_obj = await genai_client.aio.models.generate_content_stream(
+        model=GEMINI_MODEL,
+        contents=refiner_input,
+        config={"system_instruction": REFINER_PROMPT, "thinking_budget": 0}
+    )
+    async for chunk in stream_obj:
+        yield sse_token(chunk.text)
 
-# Attempt 3: Cloud Gemini with Tenacity retry
-if not raw_clinical_facts:
-    if check_gemini_spend_budget():
-        raw_clinical_facts = await call_gemini(GEMINI_FALLBACK_PROMPT)
-    else:
-        raw_clinical_facts = DEGRADED_TEMPLATE_FACTS
+    # 4. Final Disclaimer & Done Event
+    yield sse_token(disclaimer)
+    yield sse_done(session_token, meta={"provider": "modal_medgemma"})
 ```
 
 ---
@@ -266,13 +273,13 @@ if not raw_clinical_facts:
 ## 6. Getting Started & Installation
 
 ### 6.1 Prerequisites
-* **Operating System**: Linux (Ubuntu 22.04+), macOS (Apple Silicon supported), or Windows 10/11.
+* **Operating System**: Linux (Ubuntu 22.04+), macOS, or Windows 10/11.
 * **Python**: Version `3.10` or higher (`python --version`).
 * **Node.js**: Version `20.x` or `22.x LTS` (`node --version`) and `npm`.
-* **Hardware Acceleration (Optional)**: NVIDIA GPU with CUDA 12.x or 11.8 (for `-DGGML_CUDA=on`). Pure CPU mode is supported automatically without crash.
-* **Google Gemini API Key**: Acquired from [Google AI Studio](https://aistudio.google.com/) for Gatekeeper classification and cloud fallback.
+* **Modal CLI (Optional for Cloud GPU)**: Configured via `python -m modal setup`.
+* **Google Gemini API Key**: Acquired from [Google AI Studio](https://aistudio.google.com/) for Gatekeeper classification and persona streaming.
 
-### 6.2 Step-by-Step Local Setup
+### 6.2 Local Development Setup
 
 #### Step 1: Clone Repository & Configure Environment
 ```bash
@@ -293,14 +300,9 @@ source .venv/bin/activate
 # On Windows PowerShell:
 .venv\Scripts\Activate.ps1
 
-# Upgrade packaging tools
+# Upgrade packaging tools & install dependencies
 pip install --upgrade pip setuptools wheel
-
-# Install dependencies (CPU mode)
 pip install -r backend/requirements.txt
-
-# Or for NVIDIA CUDA acceleration:
-CMAKE_ARGS="-DGGML_CUDA=on" FORCE_CMAKE=1 pip install --no-binary llama-cpp-python -r backend/requirements.txt
 ```
 
 #### Step 3: Install Frontend Dependencies
@@ -310,8 +312,8 @@ npm install
 
 #### Step 4: Run Development Servers
 ```bash
-# Terminal 1: Backend ASGI Server (Port 8080)
-python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8080
+# Terminal 1: Backend ASGI Server (Port 8000)
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 
 # Terminal 2: Frontend Development Server (Port 3000)
 npm run dev
@@ -325,23 +327,22 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 | Variable Name | Required? | Default / Fallback | Type | System Impact & Code Source |
 | :--- | :--- | :--- | :--- | :--- |
-| `PORT` | Optional | `8080` (Docker) / `8000` (Dev) | `integer` | ASGI HTTP binding port (`backend/main.py:47`). |
-| `ALLOWED_ORIGINS` | Optional | `*` (wildcard in dev) | `string` | CORS allowed origins header (`backend/main.py:50`). |
-| `LOG_LEVEL` | Optional | `INFO` | `string` | Python standard logger verbosity level (`backend/main.py:48`). |
-| `RATE_LIMIT_CHAT` | Optional | `20/minute` | `string` | SlowAPI IP rate limiting window (`backend/main.py:51`). |
-| `TRUSTED_PROXIES` | Optional | `127.0.0.1,::1` | `string` | Comma-delimited list of trusted proxy IPs/CIDRs (`backend/main.py:105`). |
-| `ENABLE_LOCAL_PROXY` | Optional | `false` | `boolean` | Gates backward-compatibility `/api/lmstudio/*` proxy (`backend/main.py:1186`). |
-| `LOCAL_PROXY_KEY` | Optional | `""` (empty string) | `string` | Required bearer key for `/api/lmstudio/*` access (`backend/main.py:1191`). |
-| `MAX_GEMINI_HOURLY_CALLS` | Optional | `120` | `integer` | Circuit breaker threshold for Google GenAI cloud calls (`backend/main.py:888`). |
-| `GEMINI_API_KEY` | **Required for Cloud** | `""` (empty string) | `string` | Google GenAI SDK authentication key (`backend/main.py:58`). |
-| `GEMINI_MODEL` | Optional | `gemini-2.5-flash` | `string` | Primary Gatekeeper and Refiner cloud model (`backend/main.py:60`). |
-| `GEMINI_FALLBACK_MODEL` | Optional | `gemini-2.0-flash` | `string` | Secondary cloud failover model (`backend/main.py:61`). |
-| `MODEL_PATH` | Optional | `./backend/model.gguf` | `string` | Filesystem path to quantized GGUF weights (`backend/main.py:53`). |
-| `CONTEXT_SIZE` | Optional | `2048` | `integer` | Context window token capacity for `llama.cpp` (`backend/main.py:54`). |
-| `LLAMA_THREADS` | Optional | `4` | `integer` | Number of CPU compute threads assigned to `llama.cpp` (`backend/main.py:56`). |
-| `MAX_CONCURRENT_INFERENCES` | Optional | `2` | `integer` | Semaphore permit limit for local GGUF passes (`backend/main.py:55`). |
-| `LOCAL_LLM_URL` | Optional | `http://127.0.0.1:1234/v1/chat/completions` | `string` | Secondary HTTP endpoint for LM Studio (`backend/main.py:1090`). |
-| `VITE_CLINIC_WA_NUMBER` | Optional | `6281274624399` | `string` | WhatsApp business phone number for Clinic Arissa (`frontend/src/utils/clinicConfig.ts:13`). |
+| `PORT` | Optional | `8080` (Docker) / `8000` (Dev) | `integer` | ASGI HTTP binding port (`backend/main.py:22`). |
+| `ALLOWED_ORIGINS` | Optional | `*` (wildcard in dev) | `string` | CORS allowed origins header (`backend/main.py:44-53`). |
+| `LOG_LEVEL` | Optional | `INFO` | `string` | Python standard logger verbosity level (`backend/main.py:27`). |
+| `RATE_LIMIT_CHAT` | Optional | `20/minute` | `string` | SlowAPI IP rate limiting window (`backend/main.py:42`). |
+| `TRUSTED_PROXIES` | Optional | `127.0.0.1,::1,localhost,testclient` | `string` | Comma-delimited list of trusted proxy IPs/CIDRs (`backend/main.py:105-107`). |
+| `SESSION_SECRET_KEY` | **Required in Prod** | `medgemma-klinic-arissa-session...` | `string` | Secret key for signing HMAC-SHA256 session tokens (`backend/main.py:201`). |
+| `SESSION_INACTIVITY_TIMEOUT_SEC`| Optional | `1800` (30 minutes) | `integer` | UU PDP inactivity session expiration (`backend/main.py:202`). |
+| `GEMINI_API_KEY` | **Required for Cloud** | `""` (empty string) | `string` | Google GenAI SDK authentication key (`backend/main.py:39`). |
+| `GEMINI_MODEL` | Optional | `gemini-3.8-flash` | `string` | Primary Gatekeeper and Persona Refiner model (`backend/main.py:40`). |
+| `GEMINI_FALLBACK_MODEL` | Optional | `gemini-flash-latest` | `string` | Secondary cloud failover model (`backend/main.py:41`). |
+| `MAX_GEMINI_REQUESTS_PER_HOUR` | Optional | `500` | `integer` | Spend circuit breaker threshold (`backend/main.py:929`). |
+| `MODAL_LLM_URL` | Optional | `""` | `string` | Remote Modal vLLM `/v1/chat/completions` endpoint (`backend/main.py:1115`). |
+| `MODAL_API_KEY` | Optional | `""` | `string` | Bearer token for authenticating to Modal vLLM (`backend/main.py:1117`). |
+| `MODAL_TIMEOUT_SEC` | Optional | `30.0` | `float` | Timeout budget for Modal inference requests (`backend/main.py:1118`). |
+| `INFERENCE_MAX_TOKENS` | Optional | `800` | `integer` | Max completion tokens for clinical reasoning (`backend/main.py:1120`). |
+| `VITE_CLINIC_WA_NUMBER` | Optional | `6281274624399` | `string` | WhatsApp business phone number for Clinic Arissa (`frontend/src/utils/clinicConfig.ts:12`). |
 
 ---
 
@@ -353,75 +354,85 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 | `npm run dev:backend` | Workspace Root | Launches FastAPI backend with auto-reload on port 8000. |
 | `npm run build` | Workspace Root | Compiles production React bundle into `frontend/dist/`. |
 | `npm run lint` | Workspace Root | Executes TypeScript compiler checks (`tsc --noEmit`). |
-| `python -m pytest backend/tests/ -v` | Workspace Root | Runs the complete 51-test verification harness. |
-| `python -m pytest backend/tests/ -k "test_adversarial"` | Workspace Root | Executes the 10-test adversarial and penetration suite. |
+| `python -m pytest backend/tests/ -v` | Workspace Root | Runs the complete 56-test verification harness. |
+| `python -m pytest backend/tests/ -k "test_streaming"` | Workspace Root | Executes the SSE streaming test cases. |
+| `python scripts/smoke_test.py --url <URL>` | Workspace Root | Executes 10 live end-to-end smoke verification tests. |
+| `./scripts/deploy_staging.sh` | Workspace Root | Automated build, push, and deployment to Cloud Run Staging. |
+| `.\scripts\deploy_prod.ps1` | Workspace Root | Promotes tested staging image directly to Production. |
 
 ---
 
 ## 9. Automated Testing & Verification Benchmark
 
-The platform incorporates an automated verification test suite comprising **51 passed tests** across unit, integration, failure-injection, and adversarial evaluation suites:
+The platform incorporates an automated verification test suite comprising **56 passed tests** across unit, integration, failure-injection, adversarial evaluation, and SSE streaming suites:
 
 ```bash
 python -m pytest backend/tests/ -v
 ```
 
 ```
-collected 51 items
+============================= test session starts =============================
+platform win32 -- Python 3.14.4, pytest-9.1.1, pluggy-1.6.0
+collected 56 items
 
-backend/tests/test_adversarial_verification.py::test_adversarial_spoofed_forwarded_headers PASSED      [  1%]
-backend/tests/test_adversarial_verification.py::test_adversarial_oversized_and_malformed_image PASSED  [  3%]
-backend/tests/test_adversarial_verification.py::test_adversarial_forged_history_roles PASSED          [  5%]
+backend/tests/test_adversarial_verification.py::test_adversarial_spoofed_forwarded_headers PASSED [  1%]
+backend/tests/test_adversarial_verification.py::test_adversarial_oversized_and_malformed_image PASSED [  3%]
+backend/tests/test_adversarial_verification.py::test_adversarial_forged_history_roles PASSED [  5%]
 backend/tests/test_adversarial_verification.py::test_adversarial_injection_payloads_in_query_and_context PASSED [  7%]
-backend/tests/test_adversarial_verification.py::test_adversarial_drug_redaction_evasion_bypass PASSED  [  9%]
-backend/tests/test_adversarial_verification.py::test_triage_evaluation_set_50_phrasings PASSED        [ 11%]
-backend/tests/test_adversarial_verification.py::test_failure_injection_lm_studio_down PASSED          [ 13%]
-backend/tests/test_adversarial_verification.py::test_failure_injection_gemini_503_and_429 PASSED      [ 15%]
-backend/tests/test_adversarial_verification.py::test_failure_injection_hung_local_inference PASSED    [ 17%]
-backend/tests/test_adversarial_verification.py::test_failure_injection_client_disconnect_resilience PASSED [ 19%]
-backend/tests/test_backend.py::test_liveness_probe PASSED                                             [ 21%]
-backend/tests/test_backend.py::test_readiness_probe PASSED                                            [ 23%]
-backend/tests/test_backend.py::test_emergency_triage_keywords PASSED                                   [ 25%]
-backend/tests/test_backend.py::test_clinic_schedule_regex PASSED                                       [ 27%]
-backend/tests/test_backend.py::test_build_clinical_context PASSED                                      [ 29%]
-backend/tests/test_backend.py::test_clean_clinical_output PASSED                                       [ 31%]
-backend/tests/test_backend.py::test_chat_endpoint_validation_empty_history PASSED                       [ 33%]
-backend/tests/test_backend.py::test_chat_endpoint_emergency_triage PASSED                             [ 35%]
-backend/tests/test_backend.py::test_chat_endpoint_schedule_intercept PASSED                           [ 37%]
-backend/tests/test_backend.py::test_chat_endpoint_oversized_image_validation PASSED                     [ 39%]
-backend/tests/test_backend.py::test_chat_endpoint_unsupported_mime_type_validation PASSED              [ 41%]
-backend/tests/test_backend.py::test_safety_guardrail_prescription_redaction PASSED                    [ 43%]
-backend/tests/test_backend.py::test_chat_endpoint_graceful_degradation PASSED                         [ 45%]
-backend/tests/test_backend.py::test_security_headers_present PASSED                                   [ 47%]
-backend/tests/test_backend.py::test_sanitize_user_input_prompt_injection PASSED                       [ 49%]
-backend/tests/test_backend.py::test_get_real_client_ip_resolution PASSED                               [ 50%]
-backend/tests/test_backend.py::test_spa_static_files_and_manifest PASSED                               [ 52%]
-backend/tests/test_backend.py::test_mask_sensitive_pii PASSED                                          [ 54%]
-backend/tests/test_backend.py::test_privacy_purge_endpoint PASSED                                      [ 56%]
-backend/tests/test_backend.py::test_clinic_faq_resolution_fast_path PASSED                             [ 58%]
-backend/tests/test_backend.py::test_api_404_returns_structured_json PASSED                            [ 60%]
-backend/tests/test_backend.py::test_client_error_400 PASSED                                           [ 62%]
-backend/tests/test_backend.py::test_client_error_403 PASSED                                           [ 64%]
-backend/tests/test_backend.py::test_client_error_429_rate_limit PASSED                                 [ 66%]
-backend/tests/test_backend.py::test_server_error_500_global_exception_handler PASSED                  [ 68%]
-backend/tests/test_backend.py::test_server_error_502_bad_gateway PASSED                               [ 70%]
-backend/tests/test_backend.py::test_server_error_503_service_unavailable PASSED                        [ 72%]
-backend/tests/test_backend.py::test_server_error_504_gateway_timeout PASSED                            [ 74%]
-backend/tests/test_backend.py::test_spa_browser_route_404_serves_html PASSED                          [ 76%]
-backend/tests/test_backend.py::test_emergency_triage_negation_awareness PASSED                         [ 78%]
-backend/tests/test_backend.py::test_emergency_triage_high_risk_csection PASSED                         [ 80%]
-backend/tests/test_backend.py::test_emergency_triage_multi_turn_history PASSED                         [ 82%]
-backend/tests/test_backend.py::test_clinical_symptom_precedence_over_faq PASSED                       [ 84%]
-backend/tests/test_backend.py::test_protective_drug_warning_preserved PASSED                          [ 86%]
-backend/tests/test_backend.py::test_indonesian_abortifacient_redaction PASSED                          [ 88%]
-backend/tests/test_backend.py::test_lmstudio_proxy_endpoint_disabled_by_default PASSED                 [ 90%]
-backend/tests/test_backend.py::test_hmac_session_token_validation_and_turn_cap PASSED                 [ 92%]
-backend/tests/test_backend.py::test_hmac_session_inactivity_timeout_403 PASSED                       [ 94%]
-backend/tests/test_backend.py::test_clinic_config_endpoint_and_realtime_status PASSED                 [ 96%]
-backend/tests/test_backend.py::test_bpjs_kesehatan_pii_masking PASSED                                 [ 98%]
-backend/tests/test_backend.py::test_gemini_spend_budget_circuit_breaker PASSED                        [100%]
+backend/tests/test_adversarial_verification.py::test_adversarial_drug_redaction_evasion_bypass PASSED [  8%]
+backend/tests/test_adversarial_verification.py::test_triage_evaluation_set_50_phrasings PASSED [ 10%]
+backend/tests/test_adversarial_verification.py::test_failure_injection_lm_studio_down PASSED [ 12%]
+backend/tests/test_adversarial_verification.py::test_failure_injection_gemini_503_and_429 PASSED [ 14%]
+backend/tests/test_adversarial_verification.py::test_failure_injection_hung_local_inference PASSED [ 16%]
+backend/tests/test_adversarial_verification.py::test_failure_injection_client_disconnect_resilience PASSED [ 17%]
+backend/tests/test_backend.py::test_liveness_probe PASSED                [ 19%]
+backend/tests/test_backend.py::test_readiness_probe PASSED               [ 21%]
+backend/tests/test_backend.py::test_emergency_triage_keywords PASSED     [ 23%]
+backend/tests/test_backend.py::test_clinic_schedule_regex PASSED         [ 25%]
+backend/tests/test_backend.py::test_build_clinical_context PASSED        [ 26%]
+backend/tests/test_backend.py::test_clean_clinical_output PASSED         [ 28%]
+backend/tests/test_backend.py::test_chat_endpoint_validation_empty_history PASSED [ 30%]
+backend/tests/test_backend.py::test_chat_endpoint_emergency_triage PASSED [ 32%]
+backend/tests/test_backend.py::test_chat_endpoint_schedule_intercept PASSED [ 33%]
+backend/tests/test_backend.py::test_chat_endpoint_oversized_image_validation PASSED [ 35%]
+backend/tests/test_backend.py::test_chat_endpoint_unsupported_mime_type_validation PASSED [ 37%]
+backend/tests/test_backend.py::test_safety_guardrail_prescription_redaction PASSED [ 39%]
+backend/tests/test_backend.py::test_chat_endpoint_graceful_degradation PASSED [ 41%]
+backend/tests/test_backend.py::test_security_headers_present PASSED      [ 42%]
+backend/tests/test_backend.py::test_sanitize_user_input_prompt_injection PASSED [ 44%]
+backend/tests/test_backend.py::test_get_real_client_ip_resolution PASSED [ 46%]
+backend/tests/test_backend.py::test_spa_static_files_and_manifest PASSED [ 48%]
+backend/tests/test_backend.py::test_mask_sensitive_pii PASSED            [ 50%]
+backend/tests/test_backend.py::test_privacy_purge_endpoint PASSED        [ 51%]
+backend/tests/test_backend.py::test_clinic_faq_resolution_fast_path PASSED [ 53%]
+backend/tests/test_backend.py::test_api_404_returns_structured_json PASSED [ 55%]
+backend/tests/test_backend.py::test_client_error_400 PASSED              [ 57%]
+backend/tests/test_backend.py::test_client_error_403 PASSED              [ 58%]
+backend/tests/test_backend.py::test_client_error_429_rate_limit PASSED   [ 60%]
+backend/tests/test_backend.py::test_server_error_500_global_exception_handler PASSED [ 62%]
+backend/tests/test_backend.py::test_server_error_502_bad_gateway PASSED  [ 64%]
+backend/tests/test_backend.py::test_server_error_503_service_unavailable PASSED [ 66%]
+backend/tests/test_backend.py::test_server_error_504_gateway_timeout PASSED [ 67%]
+backend/tests/test_backend.py::test_spa_browser_route_404_serves_html PASSED [ 69%]
+backend/tests/test_backend.py::test_emergency_triage_negation_awareness PASSED [ 71%]
+backend/tests/test_backend.py::test_emergency_triage_high_risk_csection PASSED [ 73%]
+backend/tests/test_backend.py::test_emergency_triage_multi_turn_history PASSED [ 75%]
+backend/tests/test_backend.py::test_clinical_symptom_precedence_over_faq PASSED [ 76%]
+backend/tests/test_backend.py::test_protective_drug_warning_preserved PASSED [ 78%]
+backend/tests/test_backend.py::test_indonesian_abortifacient_redaction PASSED [ 80%]
+backend/tests/test_backend.py::test_lmstudio_proxy_endpoint_disabled_by_default PASSED [ 82%]
+backend/tests/test_backend.py::test_hmac_session_token_validation_and_turn_cap PASSED [ 83%]
+backend/tests/test_backend.py::test_hmac_session_inactivity_timeout_403 PASSED [ 85%]
+backend/tests/test_backend.py::test_clinic_config_endpoint_and_realtime_status PASSED [ 87%]
+backend/tests/test_backend.py::test_bpjs_kesehatan_pii_masking PASSED    [ 89%]
+backend/tests/test_backend.py::test_gemini_spend_budget_circuit_breaker PASSED [ 91%]
+backend/tests/test_backend.py::test_modal_failure_injection_fallback_to_gemini PASSED [ 92%]
+backend/tests/test_backend.py::test_modal_inference_success PASSED       [ 94%]
+backend/tests/test_backend.py::test_streaming_emergency_triage PASSED    [ 96%]
+backend/tests/test_backend.py::test_streaming_clinic_faq PASSED          [ 98%]
+backend/tests/test_backend.py::test_streaming_medical_modal_vllm PASSED  [100%]
 
-======================== 51 passed in ~2.1s ========================
+======================= 56 passed in 5.83s =======================
 ```
 
 ### 9.1 Indonesian Clinical Triage Benchmark
@@ -433,63 +444,56 @@ In `backend/tests/test_adversarial_verification.py:228`, the triage algorithm wa
 
 ## 10. Containerization & Production Deployment
 
-The platform is packaged in a production-ready multi-stage [`Dockerfile`](./Dockerfile) enforcing non-root security (`appuser:appgroup`, UID 10001) and NVIDIA CUDA runtime acceleration:
+The platform is packaged in a production-ready multi-stage slim [`Dockerfile.cloudrun`](./Dockerfile.cloudrun) enforcing non-root security (`appuser:appgroup`, UID 10001) optimized for Google Cloud Run:
 
 ```dockerfile
-# Multi-stage outline from Dockerfile:1-85
+# Multi-stage outline from Dockerfile.cloudrun:1-60
 FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm ci || npm install
 COPY frontend/ ./
 RUN npm run build
 
-FROM nvidia/cuda:12.2.2-runtime-ubuntu22.04 AS runtime
-RUN useradd -m -u 10001 appuser
+FROM python:3.10-slim-bookworm AS runtime
 WORKDIR /app
-COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
+RUN groupadd -g 10001 appgroup && useradd -u 10001 -g appgroup -m -s /bin/bash appuser
 COPY backend/requirements.txt ./backend/
-RUN pip install --no-cache-dir -r backend/requirements.txt
-COPY backend/ ./backend/
+RUN grep -v "llama-cpp-python" ./backend/requirements.txt > ./backend/requirements.cloudrun.txt && \
+    pip install --no-cache-dir -r ./backend/requirements.cloudrun.txt
+COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+COPY backend/main.py ./backend/
 USER appuser
 EXPOSE 8080
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8080/healthz || exit 1
+CMD exec uvicorn backend.main:app --host 0.0.0.0 --port 8080 --timeout-keep-alive 120
 ```
 
-### Run Container with GPU Pass-Through
-```bash
-docker run -d \
-  --name medgemma-service \
-  --restart unless-stopped \
-  --gpus all \
-  -p 8080:8080 \
-  -e GEMINI_API_KEY="AIzaSy...your_gemini_key" \
-  -e PORT=8080 \
-  -e LOG_LEVEL=INFO \
-  -e MAX_CONCURRENT_INFERENCES=2 \
-  -v /opt/models/medgemma-1.5-4b-it-Q4_K_S.gguf:/app/backend/model.gguf:ro \
-  --memory=8g \
-  --cpus=4 \
-  medgemma-obgyn:latest
+### 10.1 Cloud Run Production Promotion
+To promote the staging image to production:
+```powershell
+# Promotes tested staging container digest directly to medgemma-prod
+.\scripts\deploy_prod.ps1
 ```
 
 ---
 
 ## 11. Diagnostic Troubleshooting & Error Catalog
 
-The platform implements structured error responses for both client (`4xx`) and server (`5xx`) failure states (`frontend/src/utils/errorCatalog.ts:24`):
+The platform implements structured error responses for both client (`4xx`) and server (`5xx`) failure states (`frontend/src/utils/errorCatalog.ts:24-224`):
 
 | HTTP Status | Category | Architectural Root Cause | System Behavior & User Recovery Path | Code Source |
 | :--- | :--- | :--- | :--- | :--- |
-| **400 Bad Request** | Client (4xx) | Missing `chatHistory` array or invalid payload structure. | Returns structured JSON error. Client prompts user to verify input. | `backend/main.py:1242` |
-| **403 Forbidden** | Client (4xx) | Inactivity timeout (>30 min) or forged HMAC session token. | Session locked to protect confidential patient health data under UU PDP. User directed to "Mulai Sesi Baru". | `backend/main.py:218`, `1248` |
-| **404 Not Found** | Client (4xx) | Unmapped API endpoint or expired Linktree routing path. | `/api/*` returns JSON; browser navigation renders React `ErrorPage` with 1-click home navigation and WhatsApp booking. | `backend/main.py:1297` |
-| **422 Unprocessable** | Client (4xx) | Image upload exceeds 5MB or contains unsupported MIME format. | Pydantic validation rejects payload before inference; client canvas downsampler prevents this automatically. | `backend/main.py:317`, `1254` |
-| **429 Rate Limit** | Client (4xx) | Client IP exceeds 20 requests per minute. | SlowAPI returns HTTP 429 with `Retry-After: 60`. UI displays empathetic countdown toast without clearing draft. | `backend/main.py:1322` |
-| **500 Server Error** | Server (5xx) | Uncaught runtime Python exception. | `global_500_exception_handler` suppresses stack traces to prevent PII leakage. Logs sanitized error internally. | `backend/main.py:1342` |
-| **502 Bad Gateway** | Server (5xx) | External inference server (e.g. LM Studio port 1234) dropped connection. | Gateway attempts cloud failover. If all offline, renders clean diagnostic error card. | `backend/main.py:1266` |
-| **503 Unavailable** | Server (5xx) | Neither local model weights nor cloud Gemini API key configured. | Informs user system is undergoing maintenance; suggests in-person visit to Klinik Arissa. | `backend/main.py:1272` |
-| **504 Timeout** | Server (5xx) | Pipeline processing exceeds deadline budget. | Backend 40-second budget triggers graceful degradation before client 60s AbortController fires. | `backend/main.py:1065`, `1278` |
+| **400 Bad Request** | Client (4xx) | Missing `chatHistory` array or invalid payload structure. | Returns structured JSON error. Client prompts user to verify input. | [`backend/main.py:954`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L954), [`backend/main.py:1618`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1618) |
+| **403 Forbidden** | Client (4xx) | Inactivity timeout (>30 min) or forged HMAC session token. | Session locked to protect confidential patient health data under UU PDP. User directed to "Mulai Sesi Baru". | [`backend/main.py:970-980`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L970-L980), [`backend/main.py:1621`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1621) |
+| **404 Not Found** | Client (4xx) | Unmapped API endpoint or expired Linktree routing path. | `/api/*` returns JSON; browser navigation renders React `ErrorPage` with 1-click home navigation and WhatsApp booking. | [`backend/main.py:1668-1690`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1668-L1690) |
+| **422 Unprocessable** | Client (4xx) | Image upload exceeds 5MB or contains unsupported MIME format. | Pydantic validation rejects payload before inference; client canvas downsampler prevents this automatically. | [`backend/main.py:317-330`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L317-L330), [`backend/main.py:1625`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1625) |
+| **429 Rate Limit** | Client (4xx) | Client IP exceeds 20 requests per minute. | SlowAPI returns HTTP 429 with `Retry-After: 60`. UI displays empathetic countdown toast without clearing draft. | [`backend/main.py:140-148`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L140-L148), [`backend/main.py:1693-1710`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1693-L1710) |
+| **500 Server Error** | Server (5xx) | Uncaught runtime Python exception. | `global_500_exception_handler` suppresses stack traces to prevent PII leakage. Logs sanitized error internally. | [`backend/main.py:1713-1737`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1713-L1737) |
+| **502 Bad Gateway** | Server (5xx) | Upstream inference server (Modal GPU or LM Studio) dropped connection. | Gateway catches connection drop and attempts fast single-pass cloud failover. | [`backend/main.py:1152-1170`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1152-L1170), [`backend/main.py:1643`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1643) |
+| **503 Unavailable** | Server (5xx) | Neither Modal GPU nor cloud Gemini API key configured. | Informs user system is undergoing maintenance; suggests in-person visit to Klinik Arissa. | [`backend/main.py:838-841`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L838-L841), [`backend/main.py:1645`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1645) |
+| **504 Timeout** | Server (5xx) | Pipeline processing exceeds deadline budget. | Backend single-pass fallback triggers at 36s before client 85s AbortController fires. | [`backend/main.py:1475-1502`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1475-L1502), [`backend/main.py:1647`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1647) |
 
 ---
 
@@ -500,10 +504,10 @@ The platform implements structured error responses for both client (`4xx`) and s
 > 
 > The **MedGemma OB/GYN Consultation Gateway** is an artificial intelligence-assisted educational and triage support tool. It is **NOT** an autonomous diagnostic system and does **NOT** establish a formal physician-patient relationship.
 > 
-> 1. **Zero-Prescription Compliance**: The platform never prescribes scheduled pharmaceuticals, abortifacients, or antibiotics (`backend/main.py:702`).
-> 2. **Emergency Floor**: Obstetric red flags (severe hemorrhage, amniotic fluid loss, eclampsia, acute severe pain) immediately direct the patient to the nearest emergency room (IGD / 119) (`backend/main.py:540`).
-> 3. **Supervised Persona**: The AI persona is defined as **ArisMom AI — Asisten Virtual Edukasi & Triase Klinik Arissa** under the supervision of dr. Kemas Anhar, SpOG, MARS (`backend/main.py:411`).
-> 4. **Ultrasound Transparency**: The system explicitly disclaims automated diagnostic interpretation of ultrasound images (`backend/main.py:992`).
+> 1. **Zero-Prescription Compliance**: The platform never prescribes scheduled pharmaceuticals, abortifacients, or antibiotics ([`backend/main.py:703-754`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L703-L754)).
+> 2. **Emergency Floor**: Obstetric red flags (severe hemorrhage, amniotic fluid loss, eclampsia, acute severe pain) immediately direct the patient to the nearest emergency room (IGD / 119) ([`backend/main.py:541-633`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L541-L633)).
+> 3. **Supervised Persona**: The AI persona is defined as **ArisMom AI — Asisten Virtual Edukasi & Triase Klinik Arissa** under the supervision of dr. Kemas Anhar, SpOG, MARS ([`backend/main.py:412-424`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L412-L424)).
+> 4. **Ultrasound Transparency**: The system explicitly disclaims automated diagnostic interpretation of ultrasound images ([`backend/main.py:1014-1019`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py#L1014-L1019)).
 
 ---
 
@@ -513,33 +517,35 @@ All architectural claims, line numbers, and security mechanisms are verified aga
 
 1. **FastAPI ASGI Gateway & Security Pipeline**: [`backend/main.py`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/main.py)
    * Ingress semaphore: `backend/main.py:55` (`inference_semaphore`)
-   * Lifespan context: `backend/main.py:75` (`lifespan`)
+   * Lifespan context: `backend/main.py:74-103` (`lifespan`)
    * Trusted proxy IP verification: `backend/main.py:105-135` (`get_real_client_ip`)
-   * Security headers & CSP: `backend/main.py:168-199` (`add_security_headers`)
-   * HMAC session token engine: `backend/main.py:201-228` (`create_session_token`, `verify_session_token`)
-   * PII masking (NIK, BPJS, Cards, Phone): `backend/main.py:230-251` (`mask_sensitive_pii`)
-   * Unicode NFKC sanitization: `backend/main.py:253-290` (`sanitize_user_input`)
-   * Emergency triage engine: `backend/main.py:540-632` (`evaluate_emergency_triage`)
-   * Clinic FAQ fast-path router: `backend/main.py:634-700` (`resolve_clinic_faq`)
-   * Context-aware drug guardrail: `backend/main.py:702-721` (`enforce_safety_guardrails`)
-   * Cloud GenAI with Tenacity backoff: `backend/main.py:756-831` (`call_gemini`)
-   * Real-time clinic config endpoint: `backend/main.py:861-885` (`get_clinic_config`)
-   * Spend circuit breaker: `backend/main.py:887-898` (`check_gemini_spend_budget`)
-   * Main chat consultation handler: `backend/main.py:900-1175` (`chat_consultation`)
-   * Gated LM Studio proxy: `backend/main.py:1177-1238` (`chat_completions`)
-   * Custom exception handlers (404, 429, 500): `backend/main.py:1297-1365`
-2. **Automated Verification Harness (51 Tests)**:
-   * Unit & Integration Tests: [`backend/tests/test_backend.py:21-525`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/tests/test_backend.py)
-   * Adversarial & Failure Injection Tests: [`backend/tests/test_adversarial_verification.py:24-403`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/tests/test_adversarial_verification.py)
-3. **Frontend Application Root & Routing**: [`frontend/src/App.tsx:13-421`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/App.tsx)
-4. **React Error Boundary**: [`frontend/src/components/ErrorBoundary.tsx:25-72`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ErrorBoundary.tsx)
-5. **Mobile-First Diagnostic Error Page**: [`frontend/src/components/ErrorPage.tsx:48-465`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ErrorPage.tsx)
-6. **Clinical Lexical Highlighter**: [`frontend/src/components/ChatBubble.tsx:15-45`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ChatBubble.tsx)
-7. **Web Speech Dictation & Input Bar**: [`frontend/src/components/ChatInput.tsx:45-120`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ChatInput.tsx)
-8. **Client-Side Offscreen Canvas Optimizer**: [`frontend/src/utils/imageOptimizer.ts:24-126`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/utils/imageOptimizer.ts)
-9. **Clinic WhatsApp Funnel**: [`frontend/src/utils/clinicConfig.ts:29-59`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/utils/clinicConfig.ts)
-10. **Legal Privacy Modal (UU PDP Pasal 25 & 56)**: [`frontend/src/components/TermsPrivacyModal.tsx:35-251`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/TermsPrivacyModal.tsx)
-11. **Production Docker Deployment**: [`Dockerfile:1-85`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/Dockerfile)
+   * Security headers & CSP: `backend/main.py:170-188` (`add_security_headers`)
+   * HMAC session token engine: `backend/main.py:204-228` (`create_session_token`, `verify_session_token`)
+   * PII masking (NIK, BPJS, Cards, Phone): `backend/main.py:233-252` (`mask_sensitive_pii`)
+   * Unicode NFKC sanitization: `backend/main.py:254-291` (`sanitize_user_input`)
+   * Emergency triage engine: `backend/main.py:541-633` (`evaluate_emergency_triage`)
+   * Clinic FAQ fast-path router: `backend/main.py:635-701` (`resolve_clinic_faq`)
+   * Context-aware drug guardrail: `backend/main.py:703-754` (`enforce_safety_guardrails`)
+   * Cloud GenAI with Tenacity backoff: `backend/main.py:826-870` (`call_gemini`)
+   * Real-time clinic config endpoint: `backend/main.py:904-926` (`get_clinic_config`)
+   * Spend circuit breaker: `backend/main.py:932-942` (`check_gemini_spend_budget`)
+   * Main chat consultation handler: `backend/main.py:943-1542` (`chat_consultation`)
+   * Server-Sent Events live streaming: `backend/main.py:1069-1347` (`stream_generator`)
+   * Fast Single-Pass Gemini Fallback: `backend/main.py:1475-1502`
+   * Diagnostic test error endpoints: `backend/main.py:1611-1651` (`trigger_test_error`)
+2. **Serverless GPU Inference Server (vLLM on Modal)**: [`modal_app/serve.py:22-99`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/modal_app/serve.py#L22-L99)
+3. **Automated Verification Harness (56 Tests)**:
+   * Core Test Harness (46 tests): [`backend/tests/test_backend.py:21-694`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/tests/test_backend.py#L21-L694)
+   * Adversarial & Failure Injection Suite (10 tests): [`backend/tests/test_adversarial_verification.py:24-403`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/backend/tests/test_adversarial_verification.py#L24-L403)
+4. **End-to-End Automated Smoke Suite**: [`scripts/smoke_test.py:1-248`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/scripts/smoke_test.py#L1-L248)
+5. **Frontend Application Root & Routing**: [`frontend/src/App.tsx:64-457`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/App.tsx#L64-L457)
+6. **React Error Boundary**: [`frontend/src/components/ErrorBoundary.tsx:25-72`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ErrorBoundary.tsx#L25-L72)
+7. **Mobile-First Diagnostic Error Page**: [`frontend/src/components/ErrorPage.tsx:48-465`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/ErrorPage.tsx#L48-L465)
+8. **Client SSE Stream Reader & API Client**: [`frontend/src/services/apiService.ts:52-156`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/services/apiService.ts#L52-L156)
+9. **Client-Side Offscreen Canvas Optimizer**: [`frontend/src/utils/imageOptimizer.ts:24-126`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/utils/imageOptimizer.ts#L24-L126)
+10. **Clinic WhatsApp Integration**: [`frontend/src/utils/clinicConfig.ts:8-59`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/utils/clinicConfig.ts#L8-L59)
+11. **Legal Privacy Modal (UU PDP Pasal 25 & 56)**: [`frontend/src/components/TermsPrivacyModal.tsx:35-251`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/frontend/src/components/TermsPrivacyModal.tsx#L35-L251)
+12. **Production Docker Deployment**: [`Dockerfile.cloudrun:1-60`](file:///c:/Users/Kmsmr/OneDrive/Dokumen/medgemma-Obgyn-Consultation/Dockerfile.cloudrun#L1-L60)
 
 ---
 
