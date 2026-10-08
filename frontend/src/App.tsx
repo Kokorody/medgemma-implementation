@@ -151,18 +151,53 @@ export default function App() {
     setMessages(currentMessages);
     setIsLoading(true);
 
+    const aiMsgId = (Date.now() + 1).toString();
+    let hasCreatedAiMsg = false;
+
     try {
       const activeContext = overrideContext !== undefined ? overrideContext : patientContext;
-      const response = await fetchAIResponse(currentMessages, hasImage, activeContext || undefined);
-      setMessages(prev => [...prev, response]);
+      const response = await fetchAIResponse(
+        currentMessages,
+        hasImage,
+        activeContext || undefined,
+        (chunkText, chunkRole) => {
+          if (!hasCreatedAiMsg) {
+            hasCreatedAiMsg = true;
+            setIsLoading(false);
+            setMessages(prev => [
+              ...prev,
+              {
+                id: aiMsgId,
+                role: chunkRole || 'ai',
+                content: chunkText,
+                timestamp: new Date()
+              }
+            ]);
+          } else {
+            setMessages(prev =>
+              prev.map(m => m.id === aiMsgId ? { ...m, content: chunkText, role: chunkRole || m.role } : m)
+            );
+          }
+        }
+      );
+
+      if (hasCreatedAiMsg) {
+        setMessages(prev =>
+          prev.map(m => m.id === aiMsgId ? { ...m, content: response.content, role: response.role } : m)
+        );
+      } else {
+        setMessages(prev => [...prev, response]);
+      }
     } catch (error) {
       console.error("Failed to fetch response", error);
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        role: 'system_triage',
-        content: "Mohon maaf Mommy, terjadi kendala saat terhubung ke server. Jika Mommy membutuhkan bantuan cepat, silakan langsung hubungi kontak WhatsApp klinik kami ya.",
-        timestamp: new Date()
-      }]);
+      if (!hasCreatedAiMsg) {
+        setMessages(prev => [...prev, {
+          id: Date.now().toString(),
+          role: 'system_triage',
+          content: "Mohon maaf Mommy, terjadi kendala saat terhubung ke server. Jika Mommy membutuhkan bantuan cepat, silakan langsung hubungi kontak WhatsApp klinik kami ya.",
+          timestamp: new Date()
+        }]);
+      }
     } finally {
       setIsLoading(false);
     }

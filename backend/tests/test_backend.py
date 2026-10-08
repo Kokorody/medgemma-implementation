@@ -503,7 +503,7 @@ def test_clinic_config_endpoint_and_realtime_status():
     data = response.json()
     assert data["clinicName"] == "Klinik Arissa"
     assert "dr. Kemas Anhar" in data["doctorName"]
-    assert "6281273933399" in data["whatsappNumber"]
+    assert "6281274624399" in data["whatsappNumber"]
     assert "currentStatus" in data
     assert "isOpen" in data["currentStatus"]
     assert isinstance(data["currentStatus"]["isOpen"], bool)
@@ -588,6 +588,104 @@ def test_modal_inference_success(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["meta"]["provider"] == "modal_medgemma"
+
+def test_streaming_emergency_triage():
+    """Verify that SSE streaming immediately yields emergency triage event."""
+    payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Dok saya mengalami pendarahan hebat dan pingsan!"}
+        ],
+        "stream": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    body = response.text
+    assert "system_triage" in body
+    assert "REKOMENDASI IGD" in body or "darurat" in body
+    assert '"done": true' in body
+
+def test_streaming_clinic_faq():
+    """Verify that SSE streaming yields clinic FAQ answer and done event."""
+    payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Kapan jadwal praktik dokter?"}
+        ],
+        "stream": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    body = response.text
+    assert "dr. Kemas Anhar" in body
+    assert '"done": true' in body
+
+def test_streaming_medical_modal_vllm(monkeypatch):
+    """Verify that MedGemma extracts clinical facts in background and Persona Refiner streams live."""
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    async def mock_call_gemini(prompt, content, **kwargs):
+        return "MEDICAL"
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockHttpxResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "• Evaluasi Klinis: Kondisi mual muntah trimester pertama."}}
+                ]
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, url, **kwargs):
+            return MockHttpxResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+
+    # Mock Gemini streaming for Persona Refiner
+    class MockChunk:
+        def __init__(self, text):
+            self.text = text
+
+    class MockGenAiAio:
+        class models:
+            @staticmethod
+            async def generate_content_stream(**kwargs):
+                async def _gen():
+                    chunks = ["Halo Mommy, ", "terkait mual di trimester pertama, ", "ini wajar ya."]
+                    for c in chunks:
+                        yield MockChunk(c)
+                return _gen()
+
+    class MockGenAiClient:
+        aio = MockGenAiAio()
+
+    monkeypatch.setattr("backend.main.genai_client", MockGenAiClient)
+
+    payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Mual dan muntah di pagi hari."}
+        ],
+        "stream": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    body = response.text
+    assert "Halo Mommy" in body
+    assert "trimester pertama" in body
+    assert '"done": true' in body
+    assert '"provider": "modal_medgemma"' in body
+
 
 
 

@@ -15,10 +15,10 @@ param(
     [string]$AllowedOrigins = "https://konsultasi.arissa.care"
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 Write-Host "==========================================================" -ForegroundColor Red
-Write-Host " MedGemma Gateway — Cloud Run PRODUCTION Promotion" -ForegroundColor Red
+Write-Host " MedGemma Gateway - Cloud Run PRODUCTION Promotion" -ForegroundColor Red
 Write-Host " Target Project: $ProjectId | Region: $Region" -ForegroundColor Red
 Write-Host "==========================================================" -ForegroundColor Red
 
@@ -45,10 +45,10 @@ gcloud run deploy $ServiceName `
     --min-instances 0 `
     --max-instances 3 `
     --concurrency 80 `
-    --timeout 65s `
+    --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=$AllowedOrigins" `
+    --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=$AllowedOrigins,MODAL_TIMEOUT_SEC=30.0,INFERENCE_MAX_TOKENS=800,GEMINI_MODEL=gemini-2.5-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" `
     --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" `
     --quiet
 

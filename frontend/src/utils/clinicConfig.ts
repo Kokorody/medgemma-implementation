@@ -9,7 +9,7 @@ export const CLINIC_CONFIG = {
   doctorName: "dr. Kemas Anhar, SpOG, MARS",
   clinicName: "Klinik Arissa",
   specialization: "Spesialis Obstetri dan Ginekologi (Kebidanan & Kandungan)",
-  whatsappNumber: import.meta.env.VITE_CLINIC_WA_NUMBER || "6281273933399",
+  whatsappNumber: import.meta.env.VITE_CLINIC_WA_NUMBER || "6281274624399",
   schedule: "Senin – Sabtu, 20:00 – 22:00 WIB (Minggu & Tanggal Merah Libur)",
   emergencyNumber: "119",
   instagramHandle: "@klinikarissa",

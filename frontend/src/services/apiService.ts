@@ -39,14 +39,21 @@ export function buildConditionSummary(context: PatientContext): string {
   return `\n\n[Kondisi Pasien: ${conditions.join(', ')}]`;
 }
 
+let activeSessionToken: string | null = null;
+
+export function resetSessionToken(): void {
+  activeSessionToken = null;
+}
+
 /**
  * Communicates with the FastAPI production gateway to process chat messages
- * through the server-side 4-layer AI Consultation Pipeline.
+ * through the server-side 4-layer AI Consultation Pipeline with real-time SSE streaming.
  */
 export async function fetchAIResponse(
   chatHistory: ChatMessage[],
   hasImage: boolean = false,
-  patientContext?: PatientContext
+  patientContext?: PatientContext,
+  onChunk?: (text: string, role?: 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit') => void
 ): Promise<ChatMessage> {
   const formattedHistory = chatHistory.map(msg => ({
     id: msg.id,
@@ -73,18 +80,20 @@ export async function fetchAIResponse(
       hasImage: !!patientContext.hasImage,
       imageData: patientContext.imageData || null,
       imageMimeType: patientContext.imageMimeType || null
-    } : null
+    } : null,
+    sessionToken: activeSessionToken,
+    stream: true
   };
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout for multi-stage reasoning
+  const timeoutId = setTimeout(() => controller.abort(), 85000); // 85s timeout for cold-start fallback
 
   try {
     const response = await fetch(API_CHAT_ENDPOINT, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json'
+        'Accept': 'text/event-stream, application/json'
       },
       body: JSON.stringify(payload),
       signal: controller.signal
@@ -101,7 +110,64 @@ export async function fetchAIResponse(
       throw apiErr;
     }
 
+    const contentType = response.headers.get('content-type') || '';
+
+    // 1. Server-Sent Events (SSE) Streaming Reader
+    if (contentType.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let accumulatedText = '';
+      let streamRole: 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit' = 'ai';
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('data:')) {
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr || jsonStr === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(jsonStr);
+              if (parsed.token) {
+                accumulatedText += parsed.token;
+                if (parsed.role) streamRole = parsed.role;
+                if (onChunk) {
+                  onChunk(accumulatedText, streamRole);
+                }
+              }
+              if (parsed.done) {
+                if (parsed.sessionToken) {
+                  activeSessionToken = parsed.sessionToken;
+                }
+                if (parsed.role) streamRole = parsed.role;
+              }
+            } catch {
+              // Ignore non-json or malformed SSE line
+            }
+          }
+        }
+      }
+
+      return {
+        id: Date.now().toString(),
+        role: streamRole,
+        content: accumulatedText,
+        timestamp: new Date()
+      };
+    }
+
+    // 2. Standard JSON Fallback
     const data = await response.json();
+    if (data.sessionToken) {
+      activeSessionToken = data.sessionToken;
+    }
 
     return {
       id: data.id || Date.now().toString(),

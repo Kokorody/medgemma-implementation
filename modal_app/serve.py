@@ -78,7 +78,7 @@ def download_weights():
     timeout=600,
     min_containers=0,            # Scale-to-zero when idle (Budget $0 idle cost)
     max_containers=2,            # Hard cap to prevent runaway billing
-    scaledown_window=120,        # Keep warm for 2 minutes after last request
+    scaledown_window=300,        # Keep warm for 5 minutes after last request
 )
 @modal.web_server(port=PORT, startup_timeout=360.0)
 def serve():

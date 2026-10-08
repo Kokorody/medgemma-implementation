@@ -341,7 +341,7 @@ Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
 | `LLAMA_THREADS` | Optional | `4` | `integer` | Number of CPU compute threads assigned to `llama.cpp` (`backend/main.py:56`). |
 | `MAX_CONCURRENT_INFERENCES` | Optional | `2` | `integer` | Semaphore permit limit for local GGUF passes (`backend/main.py:55`). |
 | `LOCAL_LLM_URL` | Optional | `http://127.0.0.1:1234/v1/chat/completions` | `string` | Secondary HTTP endpoint for LM Studio (`backend/main.py:1090`). |
-| `VITE_CLINIC_WA_NUMBER` | Optional | `6281273933399` | `string` | WhatsApp business phone number for Clinic Arissa (`frontend/src/utils/clinicConfig.ts:13`). |
+| `VITE_CLINIC_WA_NUMBER` | Optional | `6281274624399` | `string` | WhatsApp business phone number for Clinic Arissa (`frontend/src/utils/clinicConfig.ts:13`). |
 
 ---
 

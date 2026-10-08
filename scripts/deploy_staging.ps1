@@ -14,10 +14,10 @@ param(
     [string]$ModalUrl = "https://kmsmuhammadrafi-staging--medgemma-inference-serve.modal.run/v1/chat/completions"
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host " MedGemma Gateway — Cloud Run Staging Deployment" -ForegroundColor Cyan
+Write-Host " MedGemma Gateway - Cloud Run Staging Deployment" -ForegroundColor Cyan
 Write-Host " Target Project: $ProjectId | Region: $Region" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
@@ -38,8 +38,8 @@ gcloud services enable run.googleapis.com artifactregistry.googleapis.com secret
 
 # 4. Create Artifact Registry Repository if needed
 Write-Host "`n[4/7] Ensuring Artifact Registry repository exists..." -ForegroundColor Yellow
-$repoExists = gcloud artifacts repositories describe $RepoName --location=$Region --format="value(name)" 2>$null
-if (-not $repoExists) {
+$repoCheck = gcloud artifacts repositories list --location=$Region --format="value(name)" 2>$null
+if ($repoCheck -notmatch $RepoName) {
     Write-Host "Creating Artifact Registry repository '$RepoName' in $Region..." -ForegroundColor Cyan
     gcloud artifacts repositories create $RepoName `
         --repository-format=docker `
@@ -57,7 +57,10 @@ $imageTag = "$Region-docker.pkg.dev/$ProjectId/$RepoName/gateway:staging"
 gcloud auth configure-docker "$Region-docker.pkg.dev" --quiet
 
 docker build -f Dockerfile.cloudrun -t $imageTag .
+if ($LASTEXITCODE -ne 0) { throw "Docker build failed" }
+
 docker push $imageTag
+if ($LASTEXITCODE -ne 0) { throw "Docker push failed" }
 
 # 6. Deploy to Cloud Run
 Write-Host "`n[6/7] Deploying service '$ServiceName' to Cloud Run ($Region)..." -ForegroundColor Yellow
@@ -69,12 +72,13 @@ gcloud run deploy $ServiceName `
     --min-instances 0 `
     --max-instances 2 `
     --concurrency 80 `
-    --timeout 65s `
+    --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=*" `
+    --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=*,MODAL_TIMEOUT_SEC=30.0,INFERENCE_MAX_TOKENS=800,GEMINI_MODEL=gemini-2.5-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" `
     --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" `
     --quiet
+if ($LASTEXITCODE -ne 0) { throw "Cloud Run deployment failed" }
 
 $serviceUrl = gcloud run services describe $ServiceName --region $Region --format="value(status.url)"
 Write-Host "`nCloud Run Staging Service deployed at: $serviceUrl" -ForegroundColor Green

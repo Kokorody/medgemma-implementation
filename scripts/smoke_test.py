@@ -48,7 +48,7 @@ def make_request(
     method: str = "GET",
     headers: Dict[str, str] = None,
     payload: Dict[str, Any] = None,
-    timeout: float = 45.0
+    timeout: float = 65.0
 ) -> Tuple[int, Dict[str, str], Any]:
     if headers is None:
         headers = {}
@@ -185,7 +185,7 @@ def run_smoke_test(base_url: str):
         "sessionToken": session_token
     }
     start_clin = time.time()
-    status_clin, _, body_clin = make_request(f"{base_url}/api/chat", method="POST", payload=clinical_payload, timeout=60.0)
+    status_clin, _, body_clin = make_request(f"{base_url}/api/chat", method="POST", payload=clinical_payload, timeout=75.0)
     clin_latency = int((time.time() - start_clin) * 1000)
     clin_provider = body_clin.get("meta", {}).get("provider") if isinstance(body_clin, dict) else None
     new_token = body_clin.get("sessionToken") if isinstance(body_clin, dict) else None
@@ -207,6 +207,27 @@ def run_smoke_test(base_url: str):
         "Tamper-Proof HMAC Session Enforcement (403 Forbidden)",
         status_tamper == 403,
         f"status={status_tamper}"
+    )
+
+    # 9. Server-Sent Events (SSE) Token Streaming Delivery
+    stream_payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Halo selamat pagi"}
+        ],
+        "stream": True
+    }
+    status_stream, headers_stream, body_stream = make_request(
+        f"{base_url}/api/chat",
+        method="POST",
+        payload=stream_payload,
+        headers={"Accept": "text/event-stream"}
+    )
+    is_sse = "text/event-stream" in headers_stream.get("content-type", "")
+    has_tokens = "data:" in str(body_stream) and '"done": true' in str(body_stream)
+    assert_test(
+        "SSE Token Streaming Delivery (/api/chat stream=true)",
+        status_stream == 200 and is_sse and has_tokens,
+        f"status={status_stream}, sse={'OK' if is_sse else 'NO'}, stream_chunks={'OK' if has_tokens else 'NO'}"
     )
 
     # Summary
