@@ -244,7 +244,10 @@ export default function App() {
   if (showLanding) {
     return (
       <LandingPage
-        onStart={() => setShowLanding(false)}
+        onStart={() => {
+          fetch('/api/warmup', { method: 'POST' }).catch(() => {});
+          setShowLanding(false);
+        }}
         onErrorTrigger={(code) => setErrorCode(code)}
       />
     );

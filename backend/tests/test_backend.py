@@ -983,6 +983,119 @@ def test_other_non_clinical_image_flow(monkeypatch):
     assert data["meta"]["provider"] == "general_chat"
     assert "bukan foto klinis" in data["content"].lower()
 
+def test_streaming_modal_failure_triggers_single_pass_unified_fallback(monkeypatch):
+    """
+    Verify that when Modal fails or times out in streaming mode,
+    the gateway directly streams the Single-Pass Gemini Unified Fallback,
+    sets provider to gemini_fallback, and does NOT execute a separate Refiner call.
+    """
+    import httpx
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    refiner_called = False
+
+    class ExplodingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, *args, **kwargs):
+            raise httpx.TimeoutException("Modal connection timed out (>50s)")
+
+    monkeypatch.setattr("httpx.AsyncClient", ExplodingClient)
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        nonlocal refiner_called
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
+        if "REFINER" in prompt or "clinical_facts" in str(user_content):
+            refiner_called = True
+        return "Respon fallback."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockChunk:
+        def __init__(self, text):
+            self.text = text
+
+    class MockGenAiAio:
+        class models:
+            @staticmethod
+            async def generate_content_stream(**kwargs):
+                nonlocal refiner_called
+                config = kwargs.get("config", {})
+                sys_inst = config.get("system_instruction", "")
+                if "REFINER" in sys_inst:
+                    refiner_called = True
+                async def _gen():
+                    yield MockChunk("Edukasi klinis fallback langsung dari Gemini dalam gaya ramah ArisMom.")
+                return _gen()
+
+    class MockGenAiClient:
+        aio = MockGenAiAio()
+
+    monkeypatch.setattr("backend.main.genai_client", MockGenAiClient)
+
+    payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Ada luka jahitan operasi caesar tampak sedikit kemerahan.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True,
+        "stream": True
+    }
+    response = client.post("/api/chat", json=payload)
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    body = response.text
+    assert '"provider": "gemini_fallback"' in body
+    assert "Edukasi klinis fallback langsung" in body
+    assert refiner_called is False, "Refiner must NOT be called during fallback; single-pass unified stream must handle it directly!"
+
+def test_warmup_endpoint():
+    """Verify /api/warmup triggers background warmup cleanly without blocking."""
+    response = client.post("/api/warmup")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "warmup_initiated"
+    assert data["target"] == "modal_medgemma"
+
+def test_clean_clinical_output_truncation_safety_net():
+    """Verify that a sentence cut off mid-word/mid-sentence is trimmed cleanly to the last punctuation."""
+    raw_cut = "<unused94>thought<unused95>• Temuan Klinis: Pasien mengalami mual muntah. • Diferensial: Emesis gravidarum dan gastritis yang sang"
+    cleaned = clean_clinical_output(raw_cut)
+    assert not cleaned.endswith("sang")
+    assert cleaned.endswith(".") or cleaned.endswith("mual muntah.")
+    assert "Emesis gravidarum" not in cleaned or cleaned.endswith(".")
+
+def test_build_medgemma_inference_messages_structure():
+    """Verify build_medgemma_inference_messages structures history into user context and sets analyst prompt."""
+    from backend.main import build_medgemma_inference_messages
+    history = [
+        {"role": "user", "content": "Punggung pegal 37 minggu"},
+        {"role": "ai", "content": "Halo Mommy, pegal fisiologis ya"},
+        {"role": "user", "content": "Sekarang perut kram"}
+    ]
+    msgs = build_medgemma_inference_messages(
+        chat_history=history,
+        patient_context=None,
+        user_text="Sekarang perut kram"
+    )
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "system"
+    assert "OB/GYN Clinical Analyst" in msgs[0]["content"]
+    assert msgs[1]["role"] == "user"
+    assert "Riwayat Percakapan Sebelumnya" in msgs[1]["content"]
+    assert "Sekarang perut kram" in msgs[1]["content"]
+
+
 
 
 

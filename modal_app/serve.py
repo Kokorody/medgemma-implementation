@@ -38,6 +38,8 @@ vllm_image = (
         "HF_HUB_ENABLE_HF_TRANSFER": "1",
         "HF_HOME": HF_CACHE_DIR,
         "VLLM_NO_USAGE_STATS": "1",
+        "VLLM_CACHE_DIR": f"{HF_CACHE_DIR}/vllm",
+        "TORCHINDUCTOR_CACHE_DIR": f"{HF_CACHE_DIR}/torchinductor",
     })
 )
 
@@ -90,9 +92,11 @@ def serve():
         "--port", str(PORT),
         "--api-key", api_key,
         "--gpu-memory-utilization", "0.90",
-        "--max-model-len", "4096",
+        "--max-model-len", "2048",
+        "--max-num-seqs", "8",
+        "--enable-prefix-caching",
         "--enforce-eager",
         "--trust-remote-code",
     ]
-    print(f"Starting vLLM server on port {PORT}...")
+    print(f"Starting vLLM server with prefix caching and eager mode on port {PORT}...")
     subprocess.Popen(cmd)
