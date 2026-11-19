@@ -88,7 +88,7 @@ jobs:
             --min-instances 0 \
             --max-instances 2 \
             --concurrency 80 \
-            --timeout 65s \
+            --timeout 120s \
             --memory 512Mi \
             --cpu 1 \
             --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=${{ secrets.MODAL_STAGING_URL }},ALLOWED_ORIGINS=*" \
@@ -134,7 +134,7 @@ jobs:
             --min-instances 0 \
             --max-instances 3 \
             --concurrency 80 \
-            --timeout 65s \
+            --timeout 120s \
             --memory 512Mi \
             --cpu 1 \
             --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=${{ secrets.MODAL_PROD_URL }},ALLOWED_ORIGINS=${{ secrets.PROD_ALLOWED_ORIGIN }}" \

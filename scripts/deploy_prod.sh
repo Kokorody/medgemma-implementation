@@ -40,7 +40,7 @@ gcloud run deploy "${SERVICE_NAME}" \
     --timeout=120s \
     --memory=512Mi \
     --cpu=1 \
-    --set-env-vars="ENVIRONMENT=production,MODAL_LLM_URL=${MODAL_URL},ALLOWED_ORIGINS=${ALLOWED_ORIGINS},MODAL_TIMEOUT_SEC=30.0,INFERENCE_MAX_TOKENS=800,GATEKEEPER_MODEL=gemini-3.5-flash-lite,REFINER_MODEL=gemini-3.5-flash-lite,GEMINI_MODEL=gemini-3.8-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" \
+    --set-env-vars="ENVIRONMENT=production,MODAL_LLM_URL=${MODAL_URL},ALLOWED_ORIGINS=${ALLOWED_ORIGINS},MODAL_TIMEOUT_SEC=50.0,INFERENCE_MAX_TOKENS=800,GATEKEEPER_MODEL=gemini-3.5-flash-lite,REFINER_MODEL=gemini-3.5-flash-lite,GEMINI_MODEL=gemini-3.8-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" \
     --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" \
     --quiet
 

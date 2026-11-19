@@ -13,10 +13,10 @@ graph TD
         
         subgraph CloudRun["Cloud Run Service (medgemma-staging / medgemma-prod)"]
             SPA["React 19 SPA<br/>(Vite, Static Assets)"]
-            FastAPI["FastAPI Gateway (backend/main.py)<br/>• Non-root container (appuser)<br/>• SlowAPI IP Limiter (20/min)<br/>• HMAC Session Validator<br/>• Clinical Red-Flag Triage<br/>• PII De-identification<br/>• Multi-Tier Modality Router"]
+            FastAPI["FastAPI Gateway (backend/main.py)<br/>• Non-root container (appuser)<br/>• SlowAPI IP Limiter (20/min)<br/>• HMAC Session Validator<br/>• Clinical Red-Flag Triage<br/>• PII De-identification<br/>• Multi-Tier Modality Router<br/>• MODAL_LLM_URL Env Var"]
         end
         
-        SM["GCP Secret Manager<br/>• GEMINI_API_KEY<br/>• SESSION_SECRET_KEY<br/>• MODAL_API_KEY<br/>• MODAL_LLM_URL"]
+        SM["GCP Secret Manager<br/>• GEMINI_API_KEY<br/>• SESSION_SECRET_KEY<br/>• MODAL_API_KEY"]
         AR["Artifact Registry<br/>asia-southeast2-docker.pkg.dev"]
     end
     
@@ -32,9 +32,9 @@ graph TD
     User -->|HTTPS| GFE
     GFE --> CloudRun
     CloudRun -->|Read on startup| SM
-    FastAPI -->|Non-USG Clinical Images: Bearer Auth / 30s budget| vLLM
+    FastAPI -->|Non-USG Clinical Images: Bearer Auth / 50s budget| vLLM
     vLLM --> Volume
-    FastAPI -->|Direct Medical Text & Fallback: 15s budget| Gemini
+    FastAPI -->|Direct Medical Text & Fallback: Tenacity + 85s Client Abort| Gemini
     FastAPI -->|Gatekeeper & Refiner| Gemini
 ```
 
@@ -49,18 +49,18 @@ graph TD
    - Idle (`min-instances=0`) = $0.00.
 3. **GCP Secret Manager**: 6 active secret versions = ~$0.36/month.
 4. **GCP Artifact Registry**: ~200MB slim CPU container image = ~$0.02/month.
-5. **Google Gemini API**: Free tier tiering + Gemini 2.5 Flash pay-as-you-go (~$0.075 per 1M input tokens).
+5. **Google Gemini API**: Free tier + `Gemini 3.5 Flash Lite` (Gatekeeper & Refiner) and `Gemini 3.8 Flash` (Direct Medical & Fallback) pay-as-you-go.
 
 ### Monthly Cost Estimation Table
 
-| Component | Idle Scenario (0 traffic) | Typical Usage (~20 concurrent peak, 500 consults/day) | Burst Scenario (Traffic spikes / 2,000 consults/day) |
+| Component | Idle Scenario (0 traffic) | Typical Usage (~20 consults/day, 600 sessions/mo) | Burst Scenario (Up to 16 concurrent GPU seqs; >16 spills to Gemini) |
 | :--- | :--- | :--- | :--- |
-| **Modal NVIDIA L4** | **$0.00** (scale-to-zero) | **$18.50** (~15,000 consults × 5.5s GPU avg) | **$28.50** (hard cap enforced at $30 workspace limit) |
-| **GCP Cloud Run** | **$0.00** (min-instances=0) | **$0.00** (fully within free tier) | **$0.85** (~60,000 requests) |
+| **Modal NVIDIA L4** | **$0.00** (scale-to-zero) | **~$18.91** (~20 consults/day × ~142s compute + cooldown @ $0.000222/s; text consults bypass Modal) | **$28.50** (hard cap enforced at $30 workspace limit; max `2` containers × `8` seqs) |
+| **GCP Cloud Run** | **$0.00** (min-instances=0) | **$0.00** (fully within 2M requests free tier) | **$0.85** (~60,000 requests) |
 | **GCP Secret Manager** | **$0.36** | **$0.36** | **$0.36** |
 | **GCP Artifact Registry**| **$0.02** | **$0.02** | **$0.05** |
-| **Gemini API** | **$0.00** | **$0.80** (Gatekeeper + direct medical / fallbacks) | **$2.20** (Spend breaker limits to 500/hr) |
-| **Total Estimated Cost** | **~$0.38 / month** | **~$19.68 / month** | **~$31.96 / month** (Capped at $30) |
+| **Gemini API** | **$0.00** | **~$0.25–$0.80** (Gatekeeper + direct medical / fallbacks) | **$2.20** (Spend breaker limits to 500/hr per instance) |
+| **Total Estimated Cost** | **~$0.38 / month** | **~$19.54–$20.09 / month** | **~$31.96 / month** (Modal capped at $30) |
 
 ---
 
@@ -98,10 +98,11 @@ Or on Linux/macOS:
    docker build -f Dockerfile.cloudrun -t asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging .
    docker push asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging
    ```
-5. Provisions GCP Secret Manager secrets (`GEMINI_API_KEY`, `SESSION_SECRET_KEY`, `MODAL_API_KEY`).
+5. Mounts existing GCP Secret Manager secrets (`GEMINI_API_KEY`, `SESSION_SECRET_KEY`, `MODAL_API_KEY`; provision/sync beforehand via `scripts/setup_gcp_secrets.py` or `scripts/sync_secrets.py`).
 6. Deploys `medgemma-staging` to Cloud Run in `asia-southeast2` with:
    - `min-instances=0`, `max-instances=2`, `concurrency=80`, `timeout=120s`, `memory=512Mi`, `cpu=1`.
-7. Executes `python scripts/smoke_test.py --url <STAGING_URL>` to verify clinical safety, triage, and inference endpoints (10 live smoke tests).
+   - Environment variables: `MODAL_TIMEOUT_SEC=50.0`, `INFERENCE_MAX_TOKENS=800`, `GATEKEEPER_MODEL=gemini-3.5-flash-lite`, `REFINER_MODEL=gemini-3.5-flash-lite`, `GEMINI_MODEL=gemini-3.8-flash`, `GEMINI_FALLBACK_MODEL=gemini-flash-latest`.
+7. Executes `python scripts/smoke_test.py --url <STAGING_URL>` to verify clinical safety, triage, and inference endpoints (11 assertions across 10 sections).
 
 ---
 
@@ -159,14 +160,16 @@ All credentials are encrypted and stored in **Google Cloud Secret Manager** and 
 ### 1. Spending Guardrails
 - **GCP Budget Alert**: Configured for $30/month with alert triggers at 50% ($15), 90% ($27), and 100% ($30).
 - **Modal Workspace Spend Limit**: Enforced at $30/month directly in the Modal account dashboard.
-- **In-Memory Gemini Breaker**: Hard cap of 500 calls/hour in `backend/main.py:1063-1072` prevents cascading API spend.
+- **In-Memory Gemini Breaker**: Hard cap of 500 calls/hour in `backend/main.py:1148-1160` prevents cascading API spend across `call_gemini`, `stream_generator`, and synchronous `/api/chat`.
 
 ### 2. Uptime Health Probes
-- **Liveness Probe**: `GET /healthz` (Verifies FastAPI process and HMAC session manager).
-- **Readiness Probe**: `GET /api/clinic` (Verifies metadata and gateway readiness).
+- **Internal Container Liveness Probe**: `GET /healthz` (used by `Dockerfile.cloudrun` `HEALTHCHECK` on `localhost:8080/healthz`). Note: Google Front End (GFE) reserves `/healthz` externally (returns HTTP 404), so external monitoring probes must use `GET /ready` or `GET /api/healthz`.
+- **Readiness Probe**: `GET /ready` (or `GET /api/ready`, verifies metadata and gateway readiness).
+- **Container Warmup Ping**: `POST /api/warmup` (rate-limited at `2/minute` via SlowAPI in `backend/main.py:1085`; automatic landing/consent-screen warmup ping was removed from the frontend to prevent Denial-of-Wallet GPU activation).
 
-### 3. Client IP Rate Limiting Verification
-- Handled via `backend/main.py`: `get_real_client_ip` extracts the real client IP from `X-Forwarded-For` by checking the first upstream IP behind the Google Cloud Run front-end, preventing shared IP throttling across different patients.
+### 3. Client IP Rate Limiting & Environment Hygiene
+- **GFE IP Resolution**: Handled via `backend/main.py:112-141`: `get_real_client_ip` extracts the real client IP from `X-Forwarded-For` by reading the verified last IP appended by the Google Cloud Run Front End (GFE) when `K_SERVICE` is set, preventing header spoofing and shared IP throttling across different patients.
+- **Search Index & Diagnostic Protection**: Non-production environments (`ENVIRONMENT != "production"`) emit `X-Robots-Tag: noindex, nofollow` (`backend/main.py:185-186`), while `/api/test/error/{code}` returns HTTP 404 when `ENVIRONMENT == "production"` (`backend/main.py:2197-2198`).
 
 ---
 

@@ -131,7 +131,10 @@ def get_real_client_ip(request: Request) -> str:
         
         forwarded_for = request.headers.get("x-forwarded-for")
         if forwarded_for and forwarded_for.strip():
-            client_ip = forwarded_for.split(",")[0].strip()
+            if is_cloud_run:
+                client_ip = forwarded_for.split(",")[-1].strip()
+            else:
+                client_ip = forwarded_for.split(",")[0].strip()
             if client_ip:
                 return client_ip
                 
@@ -179,6 +182,8 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
+    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
@@ -945,6 +950,12 @@ async def call_gemini(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Gemini API is not configured on the backend. Please provide GEMINI_API_KEY."
         )
+
+    if not check_gemini_spend_budget():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Batas frekuensi panggilan AI per jam tercapai demi stabilitas layanan. Silakan coba kembali nanti."
+        )
     
     contents = [user_content] if isinstance(user_content, str) else user_content
     primary_model = override_model or GEMINI_MODEL
@@ -1026,15 +1037,15 @@ async def classify_image_modality(
         if "OTHER" in cleaned:
             return "OTHER_NON_CLINICAL"
         lower_q = (user_text + " " + (chief_complaint or "")).lower()
-        if any(term in lower_q for term in ["usg", "ultrasound", "sonogram", "janin", "rahim"]):
-            return "USG"
-        return "NON_USG_CLINICAL"
+        if any(term in lower_q for term in ["luka", "operasi", "jahitan", "sc", "caesar", "ruam", "gatal", "payudara", "puting", "darah", "flek"]):
+            return "NON_USG_CLINICAL"
+        return "USG"
     except Exception as e:
-        logger.warning(f"Modality classifier error ({e}). Using heuristic fallback.")
+        logger.warning(f"Modality classifier error ({e}). Using conservative USG clinic fallback.")
         lower_q = (user_text + " " + (chief_complaint or "")).lower()
-        if any(term in lower_q for term in ["usg", "ultrasound", "sonogram", "janin", "rahim"]):
-            return "USG"
-        return "NON_USG_CLINICAL"
+        if any(term in lower_q for term in ["luka", "operasi", "jahitan", "sc", "caesar", "ruam", "gatal", "payudara", "puting", "darah", "flek"]):
+            return "NON_USG_CLINICAL"
+        return "USG"
 
 async def classify_gatekeeper(user_text: str) -> bool:
     """
@@ -1071,7 +1082,8 @@ def readiness_check():
     )
 
 @app.post("/api/warmup", response_model=Dict[str, Any])
-async def trigger_warmup(background_tasks: BackgroundTasks):
+@limiter.limit("2/minute")
+async def trigger_warmup(request: Request, background_tasks: BackgroundTasks):
     """
     Warms up downstream inference containers (Modal vLLM) in the background
     when patient enters consent screen to eliminate cold-start latency.
@@ -1270,6 +1282,16 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
             patient_salutation = "Mommy"
             if chat_req.patientContext and chat_req.patientContext.name and chat_req.patientContext.name != "Pasien":
                 patient_salutation = f"Bu {chat_req.patientContext.name}"
+
+            # Gemini Hourly Budget Circuit Breaker
+            if not check_gemini_spend_budget():
+                breaker_body = (
+                    f"Halo {patient_salutation}, saat ini sistem konsultasi AI kami sedang mengalami pembatasan kapasitas per jam demi menjaga stabilitas layanan. "
+                    "Untuk memastikan Mommy segera mendapatkan arahan medis langsung, silakan hubungi kontak WhatsApp resmi Klinik Arissa di https://wa.me/6281274624399 ya. 😊"
+                )
+                yield f"data: {json.dumps({'token': breaker_body, 'role': 'ai', 'done': False})}\n\n"
+                yield f"data: {json.dumps({'done': True, 'role': 'ai', 'sessionToken': response_session_token, 'meta': {'provider': 'circuit_breaker', 'triage_level': 'routine'}})}\n\n"
+                return
 
             # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
             if has_image:
@@ -1782,6 +1804,20 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     meta={"provider": "faq_deterministic", "triage_level": "routine"}
                 )
 
+        if not check_gemini_spend_budget():
+            breaker_body = (
+                "Halo Mommy, saat ini sistem konsultasi AI kami sedang mengalami pembatasan kapasitas per jam demi menjaga stabilitas layanan. "
+                "Untuk memastikan Mommy segera mendapatkan arahan medis langsung, silakan hubungi kontak WhatsApp resmi Klinik Arissa di https://wa.me/6281274624399 ya. 😊"
+            )
+            return ChatResponse(
+                id=now_ts,
+                role="ai",
+                content=breaker_body,
+                timestamp=now_iso,
+                sessionToken=response_session_token,
+                meta={"provider": "circuit_breaker", "triage_level": "routine"}
+            )
+
     # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
     if has_image:
         chief = chat_req.patientContext.chiefComplaint if chat_req.patientContext else None
@@ -2158,6 +2194,8 @@ async def trigger_test_error(code: int):
     Triggers deterministic error responses for verifying Client-Side (4xx)
     and Server-Side (5xx) handling in tests and UI.
     """
+    if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Diagnostic endpoints disabled in production.")
     if code == 400:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Format data atau parameter tidak valid.")
     elif code == 401:

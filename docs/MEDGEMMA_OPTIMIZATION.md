@@ -150,3 +150,4 @@ git checkout origin/main -- modal_app/serve.py backend/main.py
 modal deploy modal_app/serve.py --env staging
 gcloud run deploy medgemma-staging --image <previous_image_tag> --region asia-southeast2
 ```
+

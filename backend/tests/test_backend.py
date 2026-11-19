@@ -245,6 +245,22 @@ def test_get_real_client_ip_resolution():
     req_xfwd = Request(scope_xfwd)
     assert get_real_client_ip(req_xfwd) == "198.51.100.25"
 
+    # Cloud Run GFE proxy scenario: GFE appends verified client IP to the end
+    import os
+    os.environ["K_SERVICE"] = "medgemma-staging"
+    try:
+        scope_gfe = {
+            "type": "http",
+            "headers": [
+                (b"x-forwarded-for", b"1.1.1.1, 203.0.113.195")
+            ],
+            "client": ("169.254.1.1", 12345)
+        }
+        req_gfe = Request(scope_gfe)
+        assert get_real_client_ip(req_gfe) == "203.0.113.195"
+    finally:
+        del os.environ["K_SERVICE"]
+
 def test_spa_static_files_and_manifest():
     """Verify static assets and PWA manifest are properly served by FastAPI."""
     response = client.get("/manifest.json")
@@ -521,9 +537,53 @@ def test_bpjs_kesehatan_pii_masking():
     assert "0001234567890" not in masked
     assert "[BPJS_DIRAHASIAKAN]" in masked
 
-def test_gemini_spend_budget_circuit_breaker():
-    """Verify check_gemini_spend_budget returns True under limit."""
-    assert check_gemini_spend_budget() is True
+def test_gemini_spend_budget_circuit_breaker(monkeypatch):
+    """Verify check_gemini_spend_budget trips and chat/call fails safe when hourly limit is reached."""
+    import backend.main as b_main
+    import time
+    from fastapi import HTTPException
+    import pytest
+
+    orig_timestamps = list(b_main._gemini_request_timestamps)
+    orig_max = b_main.MAX_GEMINI_REQUESTS_PER_HOUR
+
+    try:
+        b_main.MAX_GEMINI_REQUESTS_PER_HOUR = 2
+        b_main._gemini_request_timestamps = [time.time(), time.time()]
+
+        assert b_main.check_gemini_spend_budget() is False
+
+        # Direct call_gemini raises 503
+        import asyncio
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(b_main.call_gemini("Test prompt", "user prompt"))
+        assert exc_info.value.status_code == 503
+        assert "Batas frekuensi" in exc_info.value.detail
+
+        # Post to /api/chat returns graceful circuit_breaker degraded response
+        payload = {
+            "chatHistory": [{"role": "user", "content": "Bagaimana cara merawat kehamilan?"}]
+        }
+        response = client.post("/api/chat", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["meta"]["provider"] == "circuit_breaker"
+        assert "6281274624399" in data["content"]
+    finally:
+        b_main._gemini_request_timestamps = orig_timestamps
+        b_main.MAX_GEMINI_REQUESTS_PER_HOUR = orig_max
+
+def test_classify_image_modality_conservative_fallback(monkeypatch):
+    """Verify classify_image_modality conservatively returns USG when call fails or returns unrecognized text."""
+    import asyncio
+    import backend.main as b_main
+
+    async def mock_failing_gemini(*args, **kwargs):
+        raise RuntimeError("Gemini timeout")
+
+    monkeypatch.setattr(b_main, "call_gemini", mock_failing_gemini)
+    res = asyncio.run(b_main.classify_image_modality("data:image/jpeg;base64,123"))
+    assert res == "USG"
 
 def test_modal_failure_injection_fallback_to_gemini(monkeypatch):
     """

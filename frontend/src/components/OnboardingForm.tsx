@@ -488,6 +488,10 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
                 <label className="block text-xs font-bold uppercase tracking-wider text-brand-indigo-700 flex items-center gap-1.5 font-heading">
                   <Image className="w-4 h-4 text-text-secondary" /> Lampirkan Gambar USG / Medis (Opsional)
                 </label>
+                <p className="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/60 rounded-xl px-3 py-1.5 leading-snug flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span><strong>Privasi Pasien:</strong> Mohon tutupi/potong nama, tanggal lahir, dan nomor rekam medis pada foto sebelum dikirim demi privasi Mommy.</span>
+                </p>
                 <input
                   type="file"
                   accept="image/*"

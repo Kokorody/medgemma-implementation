@@ -45,6 +45,7 @@ def test_fp8():
     
     # Try importing LLM with fp8
     try:
+        # pyrefly: ignore [missing-import]
         from vllm import LLM, SamplingParams
         print("Initializing LLM with quantization='fp8'...")
         llm = LLM(
