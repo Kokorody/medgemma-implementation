@@ -1,0 +1,11 @@
+steps:
+- name: 'gcr.io/cloud-builders/docker'
+  args: [
+    'build',
+    '-f', 'Dockerfile.cloudrun',
+    '-t', 'asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging',
+    '.'
+  ]
+images:
+- 'asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging'
+timeout: '900s'

@@ -54,13 +54,27 @@ if ($repoCheck -notmatch $RepoName) {
 Write-Host "`n[5/7] Building and pushing slim container image..." -ForegroundColor Yellow
 $imageTag = "$Region-docker.pkg.dev/$ProjectId/$RepoName/gateway:staging"
 
-gcloud auth configure-docker "$Region-docker.pkg.dev" --quiet
+# Check if Docker daemon is running; otherwise fallback to Google Cloud Build
+$dockerRunning = $false
+try {
+    $null = docker info 2>$null
+    if ($LASTEXITCODE -eq 0) { $dockerRunning = $true }
+} catch {
+    $dockerRunning = $false
+}
 
-docker build -f Dockerfile.cloudrun -t $imageTag .
-if ($LASTEXITCODE -ne 0) { throw "Docker build failed" }
-
-docker push $imageTag
-if ($LASTEXITCODE -ne 0) { throw "Docker push failed" }
+if ($dockerRunning) {
+    Write-Host "Building locally with Docker daemon..." -ForegroundColor Cyan
+    gcloud auth configure-docker "$Region-docker.pkg.dev" --quiet
+    docker build -f Dockerfile.cloudrun -t $imageTag .
+    if ($LASTEXITCODE -ne 0) { throw "Docker build failed" }
+    docker push $imageTag
+    if ($LASTEXITCODE -ne 0) { throw "Docker push failed" }
+} else {
+    Write-Host "Docker daemon not running locally. Submitting build to Google Cloud Build..." -ForegroundColor Cyan
+    gcloud builds submit --config=cloudbuild.staging.yaml .
+    if ($LASTEXITCODE -ne 0) { throw "Cloud Build failed" }
+}
 
 # 6. Deploy to Cloud Run
 Write-Host "`n[6/7] Deploying service '$ServiceName' to Cloud Run ($Region)..." -ForegroundColor Yellow
