@@ -10,7 +10,9 @@ from fastapi import FastAPI, HTTPException, Request, Depends, status, Background
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from pydantic import BaseModel, Field, field_validator, ValidationInfo
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -301,10 +303,18 @@ def sanitize_user_input(text: str) -> str:
     sanitized = mask_sensitive_pii(sanitized)
     return sanitized.strip()
 
+# Per-message limits. Patient-typed messages keep the 2,500-character cap; earlier
+# assistant/system turns that the client re-sends as history are truncated instead of
+# rejected, so a long AI reply can never block the next request (and its emergency
+# triage) with HTTP 422. MAX_HISTORY_PAYLOAD_CHARS is a hard abuse ceiling.
+MAX_USER_MESSAGE_CHARS = 2500
+MAX_HISTORY_MESSAGE_CHARS = 2500
+MAX_HISTORY_PAYLOAD_CHARS = 20000
+
 class ChatMessageModel(BaseModel):
     id: Optional[str] = None
     role: str
-    content: str = Field(default="", max_length=2500)
+    content: str = Field(default="", max_length=MAX_HISTORY_PAYLOAD_CHARS)
     timestamp: Optional[str] = None
     hasImage: Optional[bool] = False
     imageData: Optional[str] = None
@@ -320,7 +330,15 @@ class ChatMessageModel(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def sanitize_content(cls, v: str) -> str:
+    def sanitize_content(cls, v: str, info: ValidationInfo) -> str:
+        role = (info.data or {}).get("role", "user")
+        if role == "user":
+            if len(v) > MAX_USER_MESSAGE_CHARS:
+                raise ValueError(
+                    f"Pesan terlalu panjang (maksimum {MAX_USER_MESSAGE_CHARS} karakter)."
+                )
+        elif len(v) > MAX_HISTORY_MESSAGE_CHARS:
+            v = v[:MAX_HISTORY_MESSAGE_CHARS]
         return sanitize_user_input(v)
 
     @field_validator("imageData")
@@ -2246,6 +2264,39 @@ else:
     def index():
         return {"status": "backend running", "message": "Run 'npm run build' to serve the React frontend."}
 
+
+@app.exception_handler(RequestValidationError)
+async def chat_validation_safety_net(request: Request, exc: RequestValidationError):
+    """
+    Safety net for /api/chat: if the request fails schema validation for any reason,
+    still run the deterministic emergency triage on the latest user message before
+    returning 422, so a malformed or oversized history can never suppress an IGD referral.
+    """
+    if request.url.path in ("/api/chat", "/chat"):
+        try:
+            raw = json.loads((await request.body()) or b"{}")
+            history = raw.get("chatHistory") or []
+            last_user = next(
+                (m for m in reversed(history)
+                 if isinstance(m, dict) and str(m.get("role", "")).strip().lower() == "user"),
+                None,
+            )
+            text = str((last_user or {}).get("content", ""))[:MAX_USER_MESSAGE_CHARS]
+            if text and evaluate_emergency_triage(sanitize_user_input(text)):
+                import datetime
+                now = datetime.datetime.now(datetime.timezone.utc)
+                logger.warning("Validation failed on /api/chat but emergency triage matched; returning IGD referral.")
+                return JSONResponse(status_code=200, content={
+                    "id": str(int(now.timestamp() * 1000)),
+                    "role": "system_triage",
+                    "content": "Gejala yang Mommy jelaskan terlihat darurat dan membutuhkan penanganan medis segera. Silakan langsung ke IGD terdekat atau periksa darurat ke dr. Kemas Anhar, SpOG, MARS di Klinik Arissa ya.",
+                    "timestamp": now.isoformat(),
+                    "sessionToken": None,
+                    "meta": {"provider": "deterministic_triage_validation_fallback", "triage_level": "emergency"},
+                })
+        except Exception:
+            logger.exception("Validation safety net could not evaluate request body.")
+    return await request_validation_exception_handler(request, exc)
 
 @app.exception_handler(404)
 async def custom_404_handler(request: Request, exc: HTTPException):
