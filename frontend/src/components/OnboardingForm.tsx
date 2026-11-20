@@ -29,7 +29,7 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   // Privacy & Terms Consent states
-  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
   // Quick symptom help topics
@@ -486,7 +486,7 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
               {/* Optional Image Upload */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold uppercase tracking-wider text-brand-indigo-700 flex items-center gap-1.5 font-heading">
-                  <Image className="w-4 h-4 text-text-secondary" /> Lampirkan Gambar USG / Medis (Opsional)
+                  <Image className="w-4 h-4 text-text-secondary" /> Lampirkan Foto USG / Medis untuk Dokter (Opsional)
                 </label>
                 <p className="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/60 rounded-xl px-3 py-1.5 leading-snug flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -516,7 +516,7 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
                     ) : (
                       <>
                         <Image className="w-6 h-6 text-brand-pink-400" />
-                        <span className="font-bold">Pilih Gambar USG dari Handphone</span>
+                        <span className="font-bold">Pilih Foto dari Handphone</span>
                         <span className="text-[10px] text-text-secondary/60">Otomatis dioptimalkan • Mendukung JPG, PNG, WEBP</span>
                       </>
                     )}
@@ -562,7 +562,7 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
               <div className="flex items-center gap-2.5 p-3 bg-emerald-50/70 border border-emerald-200/30 rounded-2xl text-[11px] text-emerald-800">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="leading-tight">
-                  Data keluhan & gambar USG diproses secara aman dalam memori sesi (tanpa penyimpanan permanen publik).
+                  Data keluhan & foto medis diproses secara aman dalam memori sesi (tanpa penyimpanan permanen publik).
                 </span>
               </div>
 

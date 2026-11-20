@@ -99,7 +99,7 @@ export default function LandingPage({ onStart, onErrorTrigger }: LandingPageProp
                 </h1>
 
                 <p className="text-text-secondary text-sm sm:text-base lg:text-lg max-w-2xl mx-auto lg:mx-0 mb-6 leading-relaxed font-medium">
-                  Selamat datang Mommy dari bio Instagram! Dapatkan edukasi medis awal, penjelasan foto USG, serta panduan praktis kehamilan langsung bersama asisten AI terpercaya <strong>{CLINIC_CONFIG.doctorName}</strong> di {CLINIC_CONFIG.clinicName}.
+                  Selamat datang Mommy dari bio Instagram! Dapatkan edukasi medis awal, arahan pemeriksaan USG langsung di klinik, serta panduan praktis kehamilan langsung bersama asisten AI terpercaya <strong>{CLINIC_CONFIG.doctorName}</strong> di {CLINIC_CONFIG.clinicName}.
                 </p>
 
                 {/* Clinic schedule card */}
@@ -151,8 +151,8 @@ export default function LandingPage({ onStart, onErrorTrigger }: LandingPageProp
                 },
                 {
                   icon: ImageIcon,
-                  title: "Penjelasan Hasil USG",
-                  description: "Unggah foto hasil USG kandungan Mommy untuk mendapatkan penjelasan istilah medis dasar secara ringkas dan mudah dipahami."
+                  title: "Arahan Pemeriksaan USG",
+                  description: `Punya foto hasil USG? Demi akurasi, hasil USG dibaca langsung oleh ${CLINIC_CONFIG.doctorName} di ${CLINIC_CONFIG.clinicName}. Kami bantu Mommy membuat janji periksa via WhatsApp.`
                 },
                 {
                   icon: HeartPulse,

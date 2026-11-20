@@ -85,7 +85,7 @@ export default function TermsPrivacyModal({
                   1. Sifat Layanan (Educational AI Triage)
                 </span>
                 <p className="text-text-secondary text-xs leading-relaxed">
-                  ArisMom adalah asisten informasi klinis berbasis kecerdasan buatan (Google MedGemma & Gemini) yang dikembangkan untuk mendukung pasien <strong>dr. Kemas Anhar, SpOG, MARS di Klinik Arissa</strong>. Layanan ini bertujuan memberikan edukasi awal, triase gejala kebidanan & kandungan, serta membantu Mommy memahami terminologi USG.
+                  ArisMom adalah asisten informasi klinis berbasis kecerdasan buatan (Google MedGemma & Gemini) yang dikembangkan untuk mendukung pasien <strong>dr. Kemas Anhar, SpOG, MARS di Klinik Arissa</strong>. Layanan ini bertujuan memberikan edukasi awal, triase gejala kebidanan & kandungan, serta mengarahkan pemeriksaan USG langsung ke dokter spesialis.
                 </p>
               </div>
 
@@ -154,7 +154,7 @@ export default function TermsPrivacyModal({
                   2. Pemrosesan Data Transien & Aman (In-Memory Processing)
                 </h4>
                 <p className="text-text-secondary text-xs">
-                  Data keluhan kesehatan dan foto USG yang Mommy unggah hanya diproses sementara dalam memori server untuk menghasilkan ringkasan triase dan penjelasan istilah medis. Kami <strong>tidak memperjualbelikan data Mommy kepada pihak ketiga, broker data, ataupun pengiklan komersial</strong>.
+                  Data keluhan kesehatan dan foto medis yang Mommy unggah hanya diproses sementara dalam memori server untuk menghasilkan ringkasan triase dan penjelasan istilah medis. Kami <strong>tidak memperjualbelikan data Mommy kepada pihak ketiga, broker data, ataupun pengiklan komersial</strong>.
                 </p>
 
                 <h4 className="font-bold text-brand-indigo-700 text-xs uppercase tracking-wider">

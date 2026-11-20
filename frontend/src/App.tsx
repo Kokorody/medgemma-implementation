@@ -71,7 +71,7 @@ export default function App() {
     {
       id: 'welcome-msg',
       role: 'ai',
-      content: `Halo Mommy, selamat datang di ArisMom AI bersama ${CLINIC_CONFIG.doctorName} (${CLINIC_CONFIG.clinicName}). Ada yang bisa saya bantu hari ini seputar kehamilan, promil, atau keluhan kewanitaan Mommy? Mommy juga bisa upload foto hasil USG untuk penjelasan istilah medis awal ya. 😊`,
+      content: `Halo Mommy, selamat datang di ArisMom AI bersama ${CLINIC_CONFIG.doctorName} (${CLINIC_CONFIG.clinicName}). Ada yang bisa saya bantu hari ini seputar kehamilan, promil, atau keluhan kewanitaan Mommy? Untuk foto hasil USG, kami akan bantu arahkan Mommy ke pemeriksaan langsung dengan dokter ya. 😊`,
       timestamp: new Date()
     }
   ]);
@@ -123,7 +123,7 @@ export default function App() {
       {
         id: 'welcome-msg',
         role: 'ai',
-        content: `Halo Mommy, selamat datang di ArisMom AI bersama ${CLINIC_CONFIG.doctorName} (${CLINIC_CONFIG.clinicName}). Ada yang bisa saya bantu hari ini seputar kehamilan, promil, atau keluhan kewanitaan Mommy? Mommy juga bisa upload foto hasil USG untuk penjelasan istilah medis awal ya. 😊`,
+        content: `Halo Mommy, selamat datang di ArisMom AI bersama ${CLINIC_CONFIG.doctorName} (${CLINIC_CONFIG.clinicName}). Ada yang bisa saya bantu hari ini seputar kehamilan, promil, atau keluhan kewanitaan Mommy? Untuk foto hasil USG, kami akan bantu arahkan Mommy ke pemeriksaan langsung dengan dokter ya. 😊`,
         timestamp: new Date()
       }
     ]);
@@ -140,7 +140,7 @@ export default function App() {
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       role: 'user',
-      content: text || "Saya telah mengunggah gambar medis/USG untuk dianalisis.",
+      content: text || "Saya telah mengunggah foto USG/medis, mohon arahan pemeriksaan ke dokter.",
       timestamp: new Date(),
       hasImage,
       imageData,
@@ -217,7 +217,7 @@ export default function App() {
   // Smart Action Panel chips — populate input text field
   const smartActions = [
     { icon: Pill, label: "Vitamin Checkup", text: "Vitamin kehamilan apa saja yang bagus untuk perkembangan janin?" },
-    { icon: Search, label: "Scan USG", text: "Bisa tolong bantu saya bacakan dan terjemahkan hasil USG kandungan ini?" },
+    { icon: Search, label: "Periksa USG", text: "Saya ingin hasil USG kandungan saya diperiksa dokter, bagaimana caranya?" },
     { icon: HeartPulse, label: "Gejala Trimester", text: "Bagaimana panduan keluhan umum di trimester saat ini?" },
     { icon: CalendarCheck, label: "Jadwal Praktik", text: "Kapan jadwal praktik dokter kandungan di klinik?" },
     { icon: MessageCircle, label: "Chat Admin WA", text: "Halo dokter, saya ingin info nomor WhatsApp untuk reservasi langsung di klinik." },
