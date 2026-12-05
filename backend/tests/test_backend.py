@@ -1250,6 +1250,69 @@ def test_modal_streaming_helper_handles_sse_and_followup_no_sticky_image(monkeyp
     assert res_follow.json()["meta"]["provider"] == "gemini_direct_medical"
 
 
+def test_usg_image_routes_to_modal_when_training_enabled(monkeypatch):
+    """
+    When ENABLE_MEDGEMMA_USG_PROCESSING=true (specialist training mode), USG images must route
+    through Modal MedGemma using the USG-aware clinical analyst prompt + Persona Refiner.
+    """
+    monkeypatch.setenv("ENABLE_MEDGEMMA_USG_PROCESSING", "true")
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    captured_system_prompts = []
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "USG"
+        if "ArisMom AI" in prompt or "clinical_facts" in str(user_content):
+            return "Halo Mommy, gambar USG menunjukkan kantong kehamilan intrauterin sesuai usia kehamilan."
+        return "Respon medis."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockHttpxResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "• Temuan Visual USG & Klinis: Gestational sac intrauterin tampak utuh."}}
+                ]
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, url, **kwargs):
+            msgs = kwargs.get("json", {}).get("messages", [])
+            if msgs:
+                captured_system_prompts.append(msgs[0]["content"])
+            return MockHttpxResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+
+    usg_payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Dok, ini hasil USG trimester 1 saya, bagaimana pengamatannya?",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    res = client.post("/api/chat", json=usg_payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["meta"]["provider"] == "modal_medgemma"
+    assert "Mode Evaluasi Klinis USG" in data["content"]
+    assert captured_system_prompts and "Ultrasound Analyst" in captured_system_prompts[0]
+
+
 
 
 

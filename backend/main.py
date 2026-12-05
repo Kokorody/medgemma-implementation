@@ -424,6 +424,11 @@ class HealthResponse(BaseModel):
     model_loaded: bool
     gemini_configured: bool
     version: str
+    usg_training_enabled: bool = False
+
+def is_medgemma_usg_enabled() -> bool:
+    """Feature toggle allowing MedGemma USG image clinical analysis on staging for specialist training."""
+    return os.getenv("ENABLE_MEDGEMMA_USG_PROCESSING", "false").lower() in ("true", "1")
 
 # -------------------------------------------------------------------
 # Prompts, Clinical Heuristics & Safety Guardrails
@@ -473,6 +478,21 @@ CONSTRAINTS:
 • Diferensial / Penyebab: (2-3 kemungkinan penyebab klinis utama)
 • Tanda Bahaya: (Prepend 'REKOMENDASI IGD' jika darurat; sebaliknya tulis 'Tidak ada tanda bahaya darurat')
 • Edukasi Medis Awal: (1-2 poin saran perawatan mandiri non-farmakologis)
+- Selesai setelah 4 poin di atas tanpa teks tambahan."""
+
+MEDGEMMA_USG_SYSTEM_PROMPT = """ROLE: OB/GYN Clinical & Ultrasound Analyst (Specialist Training Mode).
+
+TASK: Analisis foto USG dan konteks keluhan pasien secara objektif untuk membantu evaluasi klinis bersama dokter spesialis OB/GYN.
+
+CONSTRAINTS:
+- DILARANG basa-basi, salam pembuka, atau simulasi percakapan.
+- DILARANG mengeluarkan pemikiran internal, reasoning monologue, atau blok thought.
+- HANYA laporkan label, biometri (mis. GA, CRL, BPD, AC, FL, EFW, DJJ/FHR), atau struktur sonografi yang benar-benar terlihat/terbaca jelas pada gambar USG; jangan mengarang angka yang buram atau tidak tampak.
+- Mulai jawaban LANGSUNG dengan poin pertama di bawah ini:
+• Temuan Visual USG & Klinis: (1-3 kalimat ringkasan struktur sonografi, parameter/label yang terbaca, dan kondisi pasien)
+• Diferensial / Interpretasi Klinis: (2-3 kemungkinan interpretasi klinis utama yang relevan)
+• Tanda Bahaya: (Prepend 'REKOMENDASI IGD' jika darurat; sebaliknya tulis 'Tidak ada tanda bahaya darurat')
+• Edukasi & Tindak Lanjut Spesialis: (1-2 poin konfirmasi pemeriksaan fisik/USG lanjutan dengan dokter SpOG)
 - Selesai setelah 4 poin di atas tanpa teks tambahan."""
 
 GEMINI_UNIFIED_FALLBACK_PROMPT = """ROLE: Anda adalah ArisMom AI, asisten virtual edukasi klinis Klinik Arissa di bawah bimbingan dr. Kemas Anhar, SpOG, MARS (dokter spesialis kebidanan dan kandungan).
@@ -880,7 +900,8 @@ def build_medgemma_inference_messages(
     patient_context: Any,
     user_text: str,
     image_data: Optional[str] = None,
-    image_mime_type: Optional[str] = None
+    image_mime_type: Optional[str] = None,
+    is_usg: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Constructs optimized prompt payload for MedGemma on Modal:
@@ -918,8 +939,9 @@ def build_medgemma_inference_messages(
             {"type": "image_url", "image_url": {"url": img_uri}}
         ]
 
+    system_prompt = MEDGEMMA_USG_SYSTEM_PROMPT if is_usg else MEDGEMMA_SYSTEM_PROMPT
     return [
-        {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_payload}
     ]
 
@@ -1213,7 +1235,8 @@ def readiness_check():
         status="ready" if (llm is not None or genai_client is not None) else "degraded",
         model_loaded=llm is not None,
         gemini_configured=genai_client is not None,
-        version="1.1.0"
+        version="1.1.0",
+        usg_training_enabled=is_medgemma_usg_enabled(),
     )
 
 @app.post("/api/warmup", response_model=Dict[str, Any])
@@ -1429,14 +1452,15 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 yield f"data: {json.dumps({'done': True, 'role': 'ai', 'sessionToken': response_session_token, 'meta': {'provider': 'circuit_breaker', 'triage_level': 'routine'}})}\n\n"
                 return
 
-            # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
+            # Branch 1: Image Triage (USG vs Non-USG vs Other)
             if has_image:
                 chief = chat_req.patientContext.chiefComplaint if chat_req.patientContext else None
                 image_modality = await classify_image_modality(user_text, image_data, image_mime_type, chief)
-                logger.info(f"Image query routed to modality: {image_modality}")
+                usg_training_active = is_medgemma_usg_enabled()
+                logger.info(f"Image query routed to modality: {image_modality} (usg_training={usg_training_active})")
 
-                # Sub-Branch 1.A: USG -> Clinic Appointment & Physical Assessment CTA
-                if image_modality == "USG":
+                # Sub-Branch 1.A: USG -> Clinic Appointment CTA (unless training mode enables MedGemma USG)
+                if image_modality == "USG" and not usg_training_active:
                     provider_used = "usg_clinic_guidance"
                     patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
                     usg_input = (
@@ -1495,8 +1519,14 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     yield f"data: {json.dumps({'done': True, 'role': res_role, 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'triage_level': 'emergency' if is_emergency else 'routine', 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
                     return
 
-                # Sub-Branch 1.B: Non-USG Clinical Image -> Modal MedGemma + Gemini 3.8 Flash Persona Refiner
-                elif image_modality == "NON_USG_CLINICAL":
+                # Sub-Branch 1.B: Non-USG Clinical Image (or USG in training mode) -> Modal MedGemma + Persona Refiner
+                elif image_modality in ("NON_USG_CLINICAL", "USG"):
+                    is_usg_training = (image_modality == "USG" and usg_training_active)
+                    active_transparency_notice = (
+                        "\n\n[Mode Evaluasi Klinis USG: Analisis awal gambar USG di atas dihasilkan oleh MedGemma untuk pelatihan dan evaluasi "
+                        "bersama dokter spesialis kandungan (dr. Kemas Anhar, SpOG, MARS) di Klinik Arissa, dan bukan diagnosis final mandiri.]"
+                        if is_usg_training else image_transparency_notice
+                    )
                     initial_acknowledgment = f"Halo {patient_salutation}, kami di Klinik Arissa memahami kekhawatiran terkait kondisi yang Mommy sampaikan ya. Tim kami sedang menganalisis foto dan keluhan Mommy... 😊\n\n"
                     yield f"data: {json.dumps({'token': initial_acknowledgment, 'role': 'ai', 'done': False})}\n\n"
 
@@ -1505,7 +1535,8 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                         patient_context=chat_req.patientContext,
                         user_text=user_text,
                         image_data=image_data,
-                        image_mime_type=image_mime_type
+                        image_mime_type=image_mime_type,
+                        is_usg=is_usg_training,
                     )
 
                     INFERENCE_URL = os.getenv("MODAL_LLM_URL") or os.getenv("LOCAL_LLM_URL", "")
@@ -1728,8 +1759,8 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
 
                     is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in accumulated_refined.upper()
                     res_role = "system_triage" if is_emergency else "ai"
-                    if disclaimer or image_transparency_notice:
-                        tail = disclaimer + image_transparency_notice
+                    if disclaimer or active_transparency_notice:
+                        tail = disclaimer + active_transparency_notice
                         yield f"data: {json.dumps({'token': tail, 'role': res_role, 'done': False})}\n\n"
 
                     yield f"data: {json.dumps({'done': True, 'role': res_role, 'sessionToken': response_session_token, 'meta': {'provider': provider_used, 'triage_level': 'emergency' if is_emergency else 'routine', 'latency_ms': int((time.time() - start_time) * 1000), 'streamed_tokens': streamed_tokens}})}\n\n"
@@ -1947,14 +1978,15 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 meta={"provider": "circuit_breaker", "triage_level": "routine"}
             )
 
-    # Branch 1: Staging Image Triage (USG vs Non-USG vs Other)
+    # Branch 1: Image Triage (USG vs Non-USG vs Other)
     if has_image:
         chief = chat_req.patientContext.chiefComplaint if chat_req.patientContext else None
         image_modality = await classify_image_modality(user_text, image_data, image_mime_type, chief)
-        logger.info(f"Synchronous image query routed to modality: {image_modality}")
+        usg_training_active = is_medgemma_usg_enabled()
+        logger.info(f"Synchronous image query routed to modality: {image_modality} (usg_training={usg_training_active})")
 
-        # Sub-Branch 1.A: USG -> Clinic Appointment & Physical Assessment CTA
-        if image_modality == "USG":
+        # Sub-Branch 1.A: USG -> Clinic Appointment CTA (unless training mode enables MedGemma USG)
+        if image_modality == "USG" and not usg_training_active:
             provider_used = "usg_clinic_guidance"
             patient_ctx_str = build_clinical_context(chat_req.patientContext) if chat_req.patientContext else ""
             usg_input = (
@@ -1989,14 +2021,21 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 }
             )
 
-        # Sub-Branch 1.B: Non-USG Clinical Image -> Modal MedGemma + Gemini 3.8 Flash Persona Refiner
-        elif image_modality == "NON_USG_CLINICAL":
+        # Sub-Branch 1.B: Non-USG Clinical Image (or USG in training mode) -> Modal MedGemma + Persona Refiner
+        elif image_modality in ("NON_USG_CLINICAL", "USG"):
+            is_usg_training = (image_modality == "USG" and usg_training_active)
+            active_transparency_notice = (
+                "\n\n[Mode Evaluasi Klinis USG: Analisis awal gambar USG di atas dihasilkan oleh MedGemma untuk pelatihan dan evaluasi "
+                "bersama dokter spesialis kandungan (dr. Kemas Anhar, SpOG, MARS) di Klinik Arissa, dan bukan diagnosis final mandiri.]"
+                if is_usg_training else image_transparency_notice
+            )
             processed_messages = build_medgemma_inference_messages(
                 chat_history=chat_req.chatHistory,
                 patient_context=chat_req.patientContext,
                 user_text=user_text,
                 image_data=image_data,
-                image_mime_type=image_mime_type
+                image_mime_type=image_mime_type,
+                is_usg=is_usg_training,
             )
 
             raw_clinical_facts = ""
@@ -2089,7 +2128,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     )
                     unified_reply = unified_reply.replace("**", "").strip()
                     unified_reply = enforce_safety_guardrails(unified_reply)
-                    full_reply = unified_reply + disclaimer + image_transparency_notice
+                    full_reply = unified_reply + disclaimer + active_transparency_notice
                     provider_used = "gemini_fallback"
                     cleaned_facts = unified_reply
                 except Exception as extraction_err:
@@ -2098,7 +2137,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                         f"Halo Mommy, sistem kami sedang mengalami antrean padat. "
                         f"Berikut adalah ringkasan informasi edukasi medis awal terkait keluhan Mommy:\n\n"
                         f"Terjadi gangguan sementara saat memproses konsultasi. Harap hubungi klinik atau dokter secara langsung jika ada keluhan yang mengkhawatirkan."
-                        + disclaimer + image_transparency_notice
+                        + disclaimer + active_transparency_notice
                     )
                     provider_used = "degraded_template"
                     cleaned_facts = "Terjadi gangguan sementara"
@@ -2113,7 +2152,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     refined_text = await call_gemini(REFINER_PROMPT, refiner_input, temperature=0.5, override_model=REFINER_MODEL)
                     refined_text = refined_text.replace("**", "").strip()
                     refined_text = enforce_safety_guardrails(refined_text)
-                    full_reply = refined_text + disclaimer + image_transparency_notice
+                    full_reply = refined_text + disclaimer + active_transparency_notice
                 except Exception as refiner_err:
                     logger.error(f"Persona refiner failed after all retries ({refiner_err}). Using graceful degradation template.")
                     fallback_body = (
@@ -2122,7 +2161,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                         f"{cleaned_facts}"
                     )
                     fallback_body = enforce_safety_guardrails(fallback_body)
-                    full_reply = fallback_body + disclaimer + image_transparency_notice
+                    full_reply = fallback_body + disclaimer + active_transparency_notice
 
             is_emergency = "REKOMENDASI IGD" in cleaned_facts.upper() or "REKOMENDASI IGD" in full_reply.upper()
             res_role = "system_triage" if is_emergency else "ai"

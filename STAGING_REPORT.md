@@ -13,7 +13,7 @@
 | Parameter | Configuration Value | Status |
 | :--- | :--- | :--- |
 | **Cloud Run Service** | `medgemma-staging` | Active |
-| **Cloud Run Revision** | `medgemma-staging-00025-vhc` | 100% Traffic |
+| **Cloud Run Revision** | `medgemma-staging-00026-8l6` | 100% Traffic |
 | **Cloud Run Image** | `asia-southeast2-docker.pkg.dev/arissa-care/medgemma-repo/gateway:staging` | Verified |
 | **Cloud Run Scaling** | `min-instances: 0`, `max-instances: 2`, `concurrency: 80`, `timeout: 120s` | Verified |
 | **Modal App & Env** | `medgemma-inference` (staging env) | Deployed & Running |
