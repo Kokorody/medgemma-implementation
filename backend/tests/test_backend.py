@@ -1297,6 +1297,11 @@ def test_usg_image_routes_to_modal_when_training_enabled(monkeypatch):
     usg_payload = {
         "chatHistory": [
             {
+                "id": "welcome-msg",
+                "role": "ai",
+                "content": "Halo Mommy, selamat datang di ArisMom AI bersama dr. Kemas Anhar. Untuk foto hasil USG, kami akan bantu arahkan Mommy ke pemeriksaan langsung dengan dokter ya."
+            },
+            {
                 "role": "user",
                 "content": "Dok, ini hasil USG trimester 1 saya, bagaimana pengamatannya?",
                 "hasImage": True,
@@ -1311,6 +1316,9 @@ def test_usg_image_routes_to_modal_when_training_enabled(monkeypatch):
     assert data["meta"]["provider"] == "modal_medgemma"
     assert "Mode Evaluasi Klinis USG" in data["content"]
     assert captured_system_prompts and "Ultrasound Analyst" in captured_system_prompts[0]
+    from backend.main import build_medgemma_inference_messages
+    built = build_medgemma_inference_messages(usg_payload["chatHistory"], None, usg_payload["chatHistory"][-1]["content"], is_usg=True)
+    assert "arahkan Mommy ke pemeriksaan langsung" not in built[1]["content"]
 
 
 
