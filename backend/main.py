@@ -897,7 +897,10 @@ def build_medgemma_inference_messages(
             if role == "system_info":
                 continue
             sender = "Pasien" if role == "user" else "Asisten Edukasi"
-            history_lines.append(f"{sender}: {content}")
+            compact_content = content.strip()
+            if len(compact_content) > 350:
+                compact_content = compact_content[:347].rstrip() + "..."
+            history_lines.append(f"{sender}: {compact_content}")
 
     prior_ctx = ""
     if history_lines:
@@ -919,6 +922,120 @@ def build_medgemma_inference_messages(
         {"role": "system", "content": MEDGEMMA_SYSTEM_PROMPT},
         {"role": "user", "content": user_payload}
     ]
+
+async def _invoke_modal_medgemma(
+    inference_url: str,
+    model_name: str,
+    api_key: str,
+    messages: List[Dict[str, Any]],
+    temperature: float,
+    max_tokens: int,
+    ttft_timeout_sec: float,
+    total_deadline_sec: float,
+) -> tuple[str, dict]:
+    """
+    Calls the Modal/vLLM OpenAI-compatible endpoint with streaming SSE enabled so
+    warm/multi-turn clinical image decoding does not trip a monolithic ReadTimeout
+    mid-generation. Safely supports non-streaming JSON responses from unit-test mocks.
+    """
+    import httpx
+
+    headers: Dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload = {
+        "model": model_name,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stop": ["\n\n[Konteks", "\n\nDok,", "\nDok,", "<end_of_turn>"],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+
+    # Allow generous per-chunk read once connection succeeds, bounded by explicit wall-clock deadlines.
+    http_timeout = httpx.Timeout(
+        connect=min(ttft_timeout_sec, 20.0),
+        read=max(ttft_timeout_sec, 25.0),
+        write=20.0,
+        pool=10.0,
+    )
+    t_start = time.time()
+    raw_chunks: List[str] = []
+    usage: Dict[str, Any] = {}
+
+    async with httpx.AsyncClient(timeout=http_timeout) as client_http:
+        if not hasattr(client_http, "stream"):
+            # Compatibility path for unit-test AsyncClient mocks defining only .post()
+            sync_payload = dict(payload)
+            sync_payload.pop("stream", None)
+            sync_payload.pop("stream_options", None)
+            lm_res = await client_http.post(inference_url, headers=headers, json=sync_payload)
+            if lm_res.status_code == 200:
+                lm_data = lm_res.json()
+                return lm_data["choices"][0]["message"]["content"], lm_data.get("usage", {})
+            logger.warning(f"Modal clinical server returned status {lm_res.status_code}")
+            return "", {}
+
+        async with client_http.stream("POST", inference_url, headers=headers, json=payload) as lm_res:
+            if lm_res.status_code != 200:
+                err_body = (await lm_res.aread()).decode("utf-8", errors="replace")
+                logger.warning(f"Modal clinical server returned status {lm_res.status_code}: {err_body[:240]}")
+                return "", {}
+
+            content_type = (lm_res.headers.get("content-type") or "").lower()
+            if "text/event-stream" not in content_type:
+                body_bytes = await lm_res.aread()
+                lm_data = json.loads(body_bytes.decode("utf-8"))
+                return lm_data["choices"][0]["message"]["content"], lm_data.get("usage", {})
+
+            line_iter = lm_res.aiter_lines()
+            while True:
+                elapsed = time.time() - t_start
+                has_tokens = bool(raw_chunks)
+                active_limit = total_deadline_sec if has_tokens else ttft_timeout_sec
+                remaining = active_limit - elapsed
+                if remaining <= 0:
+                    logger.warning(
+                        f"Modal clinical extraction reached {'total deadline' if has_tokens else 'TTFT timeout'} "
+                        f"({elapsed:.1f}s, chars={sum(len(c) for c in raw_chunks)})."
+                    )
+                    break
+
+                try:
+                    line = await asyncio.wait_for(line_iter.__anext__(), timeout=remaining)
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        f"Modal clinical stream timed out waiting for next token at {time.time() - t_start:.1f}s "
+                        f"(chars={sum(len(c) for c in raw_chunks)})."
+                    )
+                    break
+
+                if not line or not line.startswith("data: "):
+                    continue
+                data_str = line[6:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except Exception:
+                    continue
+                if chunk.get("usage"):
+                    usage = chunk["usage"]
+                choices = chunk.get("choices") or []
+                if choices:
+                    delta_text = (choices[0].get("delta") or {}).get("content", "")
+                    if delta_text:
+                        raw_chunks.append(delta_text)
+
+    combined = "".join(raw_chunks)
+    # Only keep partial stream output if enough substantive clinical content arrived; otherwise fallback cleanly.
+    if combined and len(combined.strip()) < 60 and not combined.strip().endswith((".", "!", "?")):
+        return "", usage
+    return combined, usage
 
 def _execute_genai_call_with_retry(model_name: str, contents: Any, system_prompt: str, temperature: float) -> str:
     """Synchronous executor function wrapped in tenacity retry with exponential backoff."""
@@ -1247,10 +1364,11 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
         'kontraksi', 'sakit', 'demam', 'obat', 'minum obat', 'gerak janin'
     ]
     has_clinical_symptom = any(ind in lower_msg for ind in CLINICAL_SYMPTOM_INDICATORS)
+    is_first_turn = len(chat_req.chatHistory) <= 1
     has_image = bool(
         chat_req.hasImage or 
         (last_msg and last_msg.hasImage) or 
-        (chat_req.patientContext and chat_req.patientContext.hasImage)
+        (is_first_turn and chat_req.patientContext and chat_req.patientContext.hasImage)
     )
     image_data = None
     image_mime_type = "image/jpeg"
@@ -1258,7 +1376,7 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
         image_data = last_msg.imageData
         if last_msg.imageMimeType:
             image_mime_type = last_msg.imageMimeType
-    elif chat_req.patientContext and chat_req.patientContext.imageData:
+    elif is_first_turn and chat_req.patientContext and chat_req.patientContext.imageData:
         image_data = chat_req.patientContext.imageData
         if chat_req.patientContext.imageMimeType:
             image_mime_type = chat_req.patientContext.imageMimeType
@@ -1402,31 +1520,24 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
 
                     if INFERENCE_URL:
                         try:
-                            import httpx
                             target_timeout = min(MODAL_TIMEOUT_SEC, 60.0)
-                            headers = {}
-                            if INFERENCE_API_KEY:
-                                headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
-
-                            logger.info(f"Modal MedGemma image clinical extraction ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
-                            async with httpx.AsyncClient(timeout=target_timeout) as client_http:
-                                lm_res = await client_http.post(
-                                    INFERENCE_URL,
-                                    headers=headers,
-                                    json={
-                                        "model": INFERENCE_MODEL,
-                                        "messages": processed_messages,
-                                        "temperature": INFERENCE_TEMPERATURE,
-                                        "max_tokens": INFERENCE_MAX_TOKENS,
-                                        "stop": ["\n\n[Konteks", "\n\nDok,", "\nDok,", "<end_of_turn>"]
-                                    }
-                                )
-                                if lm_res.status_code == 200:
-                                    lm_data = lm_res.json()
-                                    raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
-                                    logger.info(f"MedGemma extracted {len(raw_clinical_facts)} chars of clinical facts.")
-                                else:
-                                    logger.warning(f"Modal clinical server returned status {lm_res.status_code}")
+                            total_deadline = min(target_timeout + 15.0, 75.0)
+                            logger.info(
+                                f"Modal MedGemma image clinical extraction ({INFERENCE_URL}, "
+                                f"ttft_timeout={target_timeout:.1f}s, total_deadline={total_deadline:.1f}s)..."
+                            )
+                            raw_clinical_facts, _ = await _invoke_modal_medgemma(
+                                inference_url=INFERENCE_URL,
+                                model_name=INFERENCE_MODEL,
+                                api_key=INFERENCE_API_KEY,
+                                messages=processed_messages,
+                                temperature=INFERENCE_TEMPERATURE,
+                                max_tokens=INFERENCE_MAX_TOKENS,
+                                ttft_timeout_sec=target_timeout,
+                                total_deadline_sec=total_deadline,
+                            )
+                            if raw_clinical_facts:
+                                logger.info(f"MedGemma extracted {len(raw_clinical_facts)} chars of clinical facts.")
                         except Exception as modal_err:
                             logger.warning(f"Modal clinical extraction failed or timed out ({modal_err}). Will fallback to Gemini.")
 
@@ -1923,34 +2034,27 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
 
             if not raw_clinical_facts and INFERENCE_URL and (time.time() - start_time) < 55.0:
                 try:
-                    import httpx
                     remaining_budget = max(5.0, 60.0 - (time.time() - start_time))
                     target_timeout = min(MODAL_TIMEOUT_SEC, remaining_budget)
-                    headers = {}
-                    if INFERENCE_API_KEY:
-                        headers["Authorization"] = f"Bearer {INFERENCE_API_KEY}"
+                    total_deadline = max(target_timeout, min(remaining_budget + 10.0, 70.0))
 
-                    logger.info(f"Connecting to MedGemma inference endpoint ({INFERENCE_URL}, timeout={target_timeout:.1f}s)...")
-                    async with httpx.AsyncClient(timeout=target_timeout) as client_http:
-                        lm_res = await client_http.post(
-                            INFERENCE_URL,
-                            headers=headers,
-                            json={
-                                "model": INFERENCE_MODEL,
-                                "messages": processed_messages,
-                                "temperature": INFERENCE_TEMPERATURE,
-                                "max_tokens": INFERENCE_MAX_TOKENS,
-                                "stop": ["\n\n[Konteks", "\n\nDok,", "\nDok,", "<end_of_turn>"]
-                            }
-                        )
-                        if lm_res.status_code == 200:
-                            lm_data = lm_res.json()
-                            raw_clinical_facts = lm_data["choices"][0]["message"]["content"]
-                            provider_used = "modal_medgemma" if "modal.run" in INFERENCE_URL else "lm_studio"
-                            inference_usage = lm_data.get("usage", {})
-                            logger.info(f"MedGemma ({provider_used}) inference completed.")
-                        else:
-                            logger.warning(f"Inference server returned status {lm_res.status_code}")
+                    logger.info(
+                        f"Connecting to MedGemma inference endpoint ({INFERENCE_URL}, "
+                        f"ttft_timeout={target_timeout:.1f}s, total_deadline={total_deadline:.1f}s)..."
+                    )
+                    raw_clinical_facts, inference_usage = await _invoke_modal_medgemma(
+                        inference_url=INFERENCE_URL,
+                        model_name=INFERENCE_MODEL,
+                        api_key=INFERENCE_API_KEY,
+                        messages=processed_messages,
+                        temperature=INFERENCE_TEMPERATURE,
+                        max_tokens=INFERENCE_MAX_TOKENS,
+                        ttft_timeout_sec=target_timeout,
+                        total_deadline_sec=total_deadline,
+                    )
+                    if raw_clinical_facts:
+                        provider_used = "modal_medgemma" if "modal.run" in INFERENCE_URL else "lm_studio"
+                        logger.info(f"MedGemma ({provider_used}) inference completed ({len(raw_clinical_facts)} chars).")
                 except Exception as lm_err:
                     logger.warning(f"Inference connection failed or timed out ({lm_err}). Will fallback to Gemini Cloud.")
 

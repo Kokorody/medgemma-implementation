@@ -45,6 +45,8 @@ export default function OnboardingForm({ onComplete }: OnboardingFormProps) {
       const file = e.target.files[0];
       setIsCompressing(true);
       try {
+        // Warm up Modal GPU only when the patient actually attaches a photo (0 idle GPU cost for text-only visits)
+        fetch('/api/warmup', { method: 'POST' }).catch(() => {});
         const optimized = await optimizeImageFile(file, 1280, 0.82);
         setHasImage(true);
         setImageMimeType(optimized.mimeType);

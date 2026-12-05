@@ -1138,9 +1138,10 @@ def test_clean_clinical_output_truncation_safety_net():
 def test_build_medgemma_inference_messages_structure():
     """Verify build_medgemma_inference_messages structures history into user context and sets analyst prompt."""
     from backend.main import build_medgemma_inference_messages
+    long_reply = "Halo Mommy, " + ("edukasi medis detail kehamilan " * 40)
     history = [
         {"role": "user", "content": "Punggung pegal 37 minggu"},
-        {"role": "ai", "content": "Halo Mommy, pegal fisiologis ya"},
+        {"role": "ai", "content": long_reply},
         {"role": "user", "content": "Sekarang perut kram"}
     ]
     msgs = build_medgemma_inference_messages(
@@ -1154,6 +1155,99 @@ def test_build_medgemma_inference_messages_structure():
     assert msgs[1]["role"] == "user"
     assert "Riwayat Percakapan Sebelumnya" in msgs[1]["content"]
     assert "Sekarang perut kram" in msgs[1]["content"]
+    assert "..." in msgs[1]["content"], "Overly long prior history turns should be compacted to avoid context overflow"
+
+
+def test_modal_streaming_helper_handles_sse_and_followup_no_sticky_image(monkeypatch):
+    """
+    Verify _invoke_modal_medgemma consumes SSE chunks cleanly and that follow-up text-only
+    turns do not re-trigger image routing from onboarding patientContext.
+    """
+    import httpx
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
+        if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
+            return "MEDICAL"
+        return "Halo Mommy, kondisi luka operasi perlu dijaga kebersihannya."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockStreamResponse:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def aiter_lines(self):
+            lines = [
+                'data: {"choices":[{"delta":{"content":"• Temuan Klinis: Ruam eritema di abdomen. "}}]}',
+                'data: {"choices":[{"delta":{"content":"• Tanda Bahaya: Tidak ada tanda bahaya darurat."},"finish_reason":"stop"}],"usage":{"completion_tokens":24}}',
+                "data: [DONE]",
+            ]
+            for ln in lines:
+                yield ln
+
+    class MockStreamingAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def stream(self, method, url, **kwargs):
+            assert kwargs["json"]["stream"] is True
+            return MockStreamResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockStreamingAsyncClient)
+
+    # 1. Clinical image SSE stream succeeds via Modal
+    img_payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Ada ruam gatal kemerahan di perut.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True,
+    }
+    res_img = client.post("/api/chat", json=img_payload)
+    assert res_img.status_code == 200
+    assert res_img.json()["meta"]["provider"] == "modal_medgemma"
+    assert res_img.json()["meta"]["tokens"]["completion_tokens"] == 24
+
+    # 2. Follow-up text turn with stale patientContext.hasImage/imageData does NOT route to Modal
+    followup_payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Ada ruam di perut."},
+            {"role": "ai", "content": "Halo Mommy, itu bisa iritasi kulit."},
+            {"role": "user", "content": "Boleh dikompres air dingin?"},
+        ],
+        "patientContext": {
+            "name": "Ibu Test",
+            "age": 28,
+            "isPregnant": True,
+            "chiefComplaint": "Ruam",
+            "hasImage": True,
+            "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+        },
+        "hasImage": False,
+    }
+    res_follow = client.post("/api/chat", json=followup_payload)
+    assert res_follow.status_code == 200
+    assert res_follow.json()["meta"]["provider"] == "gemini_direct_medical"
 
 
 

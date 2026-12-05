@@ -131,6 +131,8 @@ export default function ChatInput({
       const file = e.target.files[0];
       setIsCompressing(true);
       try {
+        // Warm up Modal GPU in background as soon as the patient selects a clinical photo
+        fetch('/api/warmup', { method: 'POST' }).catch(() => {});
         const optimized = await optimizeImageFile(file, 1280, 0.82);
         setHasImage(true);
         setMimeType(optimized.mimeType);

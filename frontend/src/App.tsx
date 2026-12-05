@@ -140,7 +140,7 @@ export default function App() {
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       role: 'user',
-      content: text || "Saya telah mengunggah foto USG/medis, mohon arahan pemeriksaan ke dokter.",
+      content: text || "Saya telah mengunggah foto keluhan medis ini, mohon analisis klinis awalnya.",
       timestamp: new Date(),
       hasImage,
       imageData,
@@ -204,7 +204,13 @@ export default function App() {
   };
 
   const handleOnboardingComplete = (context: PatientContext) => {
-    setPatientContext(context);
+    const cleanContext: PatientContext = {
+      ...context,
+      hasImage: false,
+      imageData: undefined,
+      imageMimeType: undefined,
+    };
+    setPatientContext(cleanContext);
     handleSendMessage(
       context.chiefComplaint,
       !!context.hasImage,

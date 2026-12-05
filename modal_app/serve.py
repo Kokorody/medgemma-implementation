@@ -92,11 +92,12 @@ def serve():
         "--port", str(PORT),
         "--api-key", api_key,
         "--gpu-memory-utilization", "0.90",
-        "--max-model-len", "2048",
+        "--max-model-len", "4096",
         "--max-num-seqs", "8",
+        "--limit-mm-per-prompt", '{"image": 1}',
         "--enable-prefix-caching",
         "--enforce-eager",
         "--trust-remote-code",
     ]
-    print(f"Starting vLLM server with prefix caching and eager mode on port {PORT}...")
+    print(f"Starting vLLM server (max_model_len=4096, limit-mm=1, prefix-caching, eager) on port {PORT}...")
     subprocess.Popen(cmd)

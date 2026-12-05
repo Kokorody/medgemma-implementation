@@ -55,14 +55,15 @@ export async function fetchAIResponse(
   patientContext?: PatientContext,
   onChunk?: (text: string, role?: 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit') => void
 ): Promise<ChatMessage> {
-  const formattedHistory = chatHistory.map(msg => ({
+  const lastIndex = chatHistory.length - 1;
+  const formattedHistory = chatHistory.map((msg, idx) => ({
     id: msg.id,
     role: msg.role,
     content: msg.content,
     timestamp: msg.timestamp instanceof Date ? msg.timestamp.toISOString() : (msg.timestamp || new Date().toISOString()),
     hasImage: msg.hasImage,
-    imageData: msg.imageData,
-    imageMimeType: msg.imageMimeType
+    imageData: idx === lastIndex ? msg.imageData : undefined,
+    imageMimeType: idx === lastIndex ? msg.imageMimeType : undefined
   }));
 
   const payload = {
