@@ -98,7 +98,7 @@ gcloud run deploy $ServiceName `
     --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "^;^ENVIRONMENT=staging;ENABLE_MEDGEMMA_USG_PROCESSING=true;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=*;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=15000" `
+    --set-env-vars "^;^ENVIRONMENT=staging;ENABLE_MEDGEMMA_USG_PROCESSING=true;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=*;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=30000" `
     --set-secrets $secretBindings `
     --quiet
 if ($LASTEXITCODE -ne 0) { throw "Cloud Run deployment failed" }

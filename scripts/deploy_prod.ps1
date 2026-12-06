@@ -59,7 +59,7 @@ gcloud run deploy $ServiceName `
     --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "^;^ENVIRONMENT=production;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=$AllowedOrigins;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=15000" `
+    --set-env-vars "^;^ENVIRONMENT=production;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=$AllowedOrigins;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=30000" `
     --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest,EDGE_AUTH_SECRET=EDGE_AUTH_SECRET:latest" `
     --quiet
 if ($LASTEXITCODE -ne 0) { throw "Cloud Run production deployment failed" }
