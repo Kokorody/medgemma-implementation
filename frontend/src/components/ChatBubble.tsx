@@ -1,86 +1,31 @@
-import { ReactNode } from 'react';
-import { Activity, AlertTriangle, Info, MessageCircle, Phone, ArrowUpRight } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { AlertTriangle, BookOpen, Calendar, MessageCircle, Phone, RotateCw, WifiOff, X } from 'lucide-react';
 import { ChatMessage, PatientContext } from '../types';
 import { buildWhatsAppAppointmentUrl, CLINIC_CONFIG } from '../utils/clinicConfig';
+import { GLOSSARY_MAP, GLOSSARY_TERMS, GlossaryEntry } from '../utils/medicalGlossary';
+import logo from '../image/arismomlogo-512.webp';
 
 interface ChatBubbleProps {
   message: ChatMessage;
   patientContext?: PatientContext | null;
+  onRetry?: () => void;
+  onOpenClinicDrawer?: () => void;
 }
 
-const MEDICAL_TERMS = [
-  // Indonesian medical terms
-  'USG', 'HPHT', 'trimester', 'TM1', 'TM2', 'TM3', 'janin', 'plasenta',
-  'serviks', 'kontraksi', 'dilatasi', 'persalinan', 'caesar', 'SC',
-  'preeklampsia', 'eklampsia', 'anemia', 'hemoglobin', 'HB', 'Hb',
-  'ketuban', 'amnion', 'letak sungsang', 'letak lintang',
-  'rahim', 'uterus', 'ovarium', 'endometrium', 'mioma',
-  'flek', 'pendarahan', 'perdarahan', 'keguguran', 'abortus', 'ektopik',
-  'IGD', 'darurat', 'REKOMENDASI IGD', 'GERD', 'gastritis', 'morning sickness',
-  // English medical terms
-  'placenta', 'cervix', 'previa', 'abruption', 'gestational',
-  'diabetes', 'hypertension', 'fetal', 'amniotic',
-];
+const ESCAPED_GLOSSARY = GLOSSARY_TERMS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const GLOSSARY_PATTERN = `\\b(?:${ESCAPED_GLOSSARY.join('|')})\\b`;
+const INLINE_TOKEN_REGEX = new RegExp(`(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|${GLOSSARY_PATTERN})`, 'gi');
 
-const MEDICAL_TERMS_SET = new Set(MEDICAL_TERMS.map(t => t.toLowerCase()));
-const ESCAPED_TERMS = MEDICAL_TERMS.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-const TERMS_REGEX = `\\b(?:${ESCAPED_TERMS.join('|')})\\b`;
-// Combined regex matching **bold**, *italic/emphasis*, and medical keywords
-const INLINE_TOKEN_REGEX = new RegExp(`(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|${TERMS_REGEX})`, 'gi');
-
-/**
- * Parses inline formatting: **bold**, *italic/emphasis*, and medical terms.
- */
-function formatInlineText(text: string, isTriage: boolean = false): ReactNode[] {
-  if (!text) return [];
-
-  const parts = text.split(INLINE_TOKEN_REGEX);
-  return parts.map((part, index) => {
-    if (!part) return null;
-
-    // Bold: **text**
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={index} className="font-bold text-text-primary">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-
-    // Italic / Emphasis: *text* (e.g. *morning sickness*)
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-      return (
-        <em
-          key={index}
-          className={
-            isTriage
-              ? "italic font-semibold text-amber-950 underline decoration-amber-300 decoration-1 underline-offset-2 not-italic sm:italic"
-              : "italic font-semibold text-text-primary"
-          }
-        >
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-
-    // Medical keywords highlight
-    if (MEDICAL_TERMS_SET.has(part.toLowerCase())) {
-      return (
-        <span
-          key={index}
-          className={
-            isTriage
-              ? "font-bold text-brand-indigo-700 bg-amber-100/60 px-1 py-0.5 rounded"
-              : "font-bold text-brand-indigo-600"
-          }
-        >
-          {part}
-        </span>
-      );
-    }
-
-    return part;
-  }).filter(Boolean);
+function formatTimeWIB(ts: Date | string | undefined): string {
+  const d = ts instanceof Date ? ts : new Date(ts || Date.now());
+  if (isNaN(d.getTime())) return '';
+  return d
+    .toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+    .replace(':', '.');
 }
 
 interface ContentBlock {
@@ -90,8 +35,8 @@ interface ContentBlock {
 }
 
 /**
- * Deconstructs raw AI message text into structured paragraphs, bulleted lists,
- * doctor's signature notes, and USG transparency callouts.
+ * Deconstructs raw AI message text into clean editorial paragraphs, bullet lists,
+ * doctor's educational note, and USG referral notice.
  */
 function parseMessageStructure(rawText: string): {
   blocks: ContentBlock[];
@@ -100,9 +45,8 @@ function parseMessageStructure(rawText: string): {
 } {
   let text = (rawText || '').trim();
 
-  // 1. Extract Doctor's Note / Disclaimer
   let doctorNote: string | null = null;
-  const noteMarkers = ["Catatan dari saya:", "Catatan Dokter:"];
+  const noteMarkers = ['Catatan dari saya:', 'Catatan Dokter:'];
   for (const marker of noteMarkers) {
     const idx = text.indexOf(marker);
     if (idx !== -1) {
@@ -112,23 +56,19 @@ function parseMessageStructure(rawText: string): {
     }
   }
 
-  // 2. Extract USG notice if present
   let usgNotice: string | null = null;
-  const usgMarker = "[Catatan Foto USG:";
+  const usgMarker = '[Catatan Foto USG:';
   const usgIdx = text.indexOf(usgMarker);
   if (usgIdx !== -1) {
-    const endIdx = text.indexOf("]", usgIdx);
+    const endIdx = text.indexOf(']', usgIdx);
     if (endIdx !== -1) {
       usgNotice = text.slice(usgIdx + usgMarker.length, endIdx).trim();
       text = (text.slice(0, usgIdx) + text.slice(endIdx + 1)).trim();
     }
   }
 
-  // 3. Normalize inline bullet markers (e.g. "...perhatikan: * Gangguan ... * Masalah ...")
-  // Replace space + (* or • or -) + space with newline + bullet
-  text = text.replace(/([^\n])\s+([*•-]\s+)/g, "$1\n$2");
+  text = text.replace(/([^\n])\s+([*•-]\s+)/g, '$1\n$2');
 
-  // 4. Group lines into paragraphs and lists
   const lines = text.split('\n');
   const blocks: ContentBlock[] = [];
   let currentList: { type: 'list'; items: string[] } | null = null;
@@ -179,104 +119,242 @@ function parseMessageStructure(rawText: string): {
 }
 
 /**
- * Renders structured content blocks with crisp typography, bullet cards, and callouts.
+ * Renders inline formatting (**bold**, *italic*, and tappable B3 OB/GYN glossary terms).
  */
-function StructuredMessageContent({ rawText, isTriage }: { rawText: string; isTriage: boolean }) {
+function renderInlineTokens(
+  text: string,
+  activeTermKey: string | null,
+  onToggleTerm: (key: string, entry: GlossaryEntry) => void
+): ReactNode[] {
+  if (!text) return [];
+
+  const parts = text.split(INLINE_TOKEN_REGEX);
+  return parts
+    .map((part, index) => {
+      if (!part) return null;
+
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        const inner = part.slice(2, -2);
+        const glossaryHit = GLOSSARY_MAP.get(inner.toLowerCase());
+        if (glossaryHit) {
+          const termId = `${inner.toLowerCase()}-${index}`;
+          const isOpen = activeTermKey === termId;
+          return (
+            <button
+              key={index}
+              type="button"
+              onClick={() => onToggleTerm(termId, glossaryHit)}
+              aria-expanded={isOpen}
+              title={`Lihat arti istilah: ${glossaryHit.term}`}
+              className="inline font-bold underline decoration-dotted decoration-2 underline-offset-4 rounded px-0.5 transition-colors"
+              style={{
+                color: 'var(--mauve-deep)',
+                backgroundColor: isOpen ? 'var(--blush)' : 'transparent',
+              }}
+            >
+              {inner}
+            </button>
+          );
+        }
+        return (
+          <strong key={index} className="font-bold" style={{ color: 'var(--ink)' }}>
+            {inner}
+          </strong>
+        );
+      }
+
+      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+        const inner = part.slice(1, -1);
+        const glossaryHit = GLOSSARY_MAP.get(inner.toLowerCase());
+        if (glossaryHit) {
+          const termId = `${inner.toLowerCase()}-${index}`;
+          const isOpen = activeTermKey === termId;
+          return (
+            <button
+              key={index}
+              type="button"
+              onClick={() => onToggleTerm(termId, glossaryHit)}
+              aria-expanded={isOpen}
+              title={`Lihat arti istilah: ${glossaryHit.term}`}
+              className="inline italic font-semibold underline decoration-dotted decoration-2 underline-offset-4 rounded px-0.5 transition-colors"
+              style={{
+                color: 'var(--mauve-deep)',
+                backgroundColor: isOpen ? 'var(--blush)' : 'transparent',
+              }}
+            >
+              {inner}
+            </button>
+          );
+        }
+        return (
+          <em key={index} className="italic font-medium" style={{ color: 'var(--ink)' }}>
+            {inner}
+          </em>
+        );
+      }
+
+      const lower = part.toLowerCase();
+      const glossaryEntry = GLOSSARY_MAP.get(lower);
+      if (glossaryEntry) {
+        const termId = `${lower}-${index}`;
+        const isOpen = activeTermKey === termId;
+        return (
+          <button
+            key={index}
+            type="button"
+            onClick={() => onToggleTerm(termId, glossaryEntry)}
+            aria-expanded={isOpen}
+            title={`Lihat arti istilah: ${glossaryEntry.term}`}
+            className="inline font-semibold underline decoration-dotted decoration-2 underline-offset-4 rounded px-0.5 transition-colors"
+            style={{
+              color: 'var(--mauve-deep)',
+              backgroundColor: isOpen ? 'var(--blush)' : 'transparent',
+            }}
+          >
+            {part}
+          </button>
+        );
+      }
+
+      return part;
+    })
+    .filter(Boolean);
+}
+
+function StructuredEditorialContent({ rawText }: { rawText: string }) {
   const { blocks, doctorNote, usgNotice } = parseMessageStructure(rawText);
+  const [activeGlossary, setActiveGlossary] = useState<{
+    key: string;
+    entry: GlossaryEntry;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!activeGlossary) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveGlossary(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeGlossary]);
+
+  const handleToggleTerm = (key: string, entry: GlossaryEntry) => {
+    setActiveGlossary((prev) => (prev?.key === key ? null : { key, entry }));
+  };
 
   return (
     <div className="w-full space-y-3.5 text-left">
+      {/* B3: Interactive Tap-to-Define OB/GYN Glossary Drawer Card */}
+      {activeGlossary && (
+        <div
+          role="region"
+          aria-label={`Penjelasan istilah ${activeGlossary.entry.term}`}
+          className="rounded-[12px] p-3.5 border flex items-start justify-between gap-3 animate-rise"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--mauve)',
+          }}
+        >
+          <div className="space-y-1 text-[13.5px] leading-relaxed">
+            <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--mauve-deep)' }}>
+              <BookOpen aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>Kamus kebidanan: {activeGlossary.entry.term}</span>
+            </div>
+            <p style={{ color: 'var(--ink)' }}>{activeGlossary.entry.definition}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveGlossary(null)}
+            aria-label="Tutup penjelasan istilah"
+            className="tap-target pressable shrink-0 -m-1.5 rounded-lg"
+            style={{ color: 'var(--muted)' }}
+          >
+            <X aria-hidden="true" className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {blocks.map((block, bIdx) => {
         if (block.type === 'paragraph' && block.content) {
           return (
             <p
               key={bIdx}
-              className="text-[15px] sm:text-base leading-[1.8] text-text-primary font-medium text-left"
+              className="text-[15.5px] sm:text-[16px] leading-[1.72] text-left"
+              style={{ color: 'var(--ink)' }}
             >
-              {formatInlineText(block.content, isTriage)}
+              {renderInlineTokens(block.content, activeGlossary?.key ?? null, handleToggleTerm)}
             </p>
           );
         }
 
         if (block.type === 'list' && block.items && block.items.length > 0) {
           return (
-            <div key={bIdx} className="my-3 space-y-2.5">
+            <ul key={bIdx} className="my-2.5 space-y-2.5 pl-0 list-none">
               {block.items.map((item, itemIdx) => {
                 const colonIndex = item.indexOf(':');
-                const hasTitle = colonIndex > 0 && colonIndex < 45;
+                const hasTitle = colonIndex > 0 && colonIndex < 48;
                 const title = hasTitle ? item.slice(0, colonIndex + 1) : null;
                 const desc = hasTitle ? item.slice(colonIndex + 1).trim() : item;
 
                 return (
-                  <div
+                  <li
                     key={itemIdx}
-                    className={
-                      isTriage
-                        ? "flex items-start gap-3 p-3 sm:p-3.5 rounded-2xl bg-white/90 border border-amber-200/70 shadow-xs hover:border-amber-300 transition-all text-left"
-                        : "flex items-start gap-2.5 p-2.5 sm:p-3 rounded-2xl bg-brand-pink-50/40 border border-brand-pink-100/50 text-left"
-                    }
+                    className="flex items-start gap-2.5 text-[15px] sm:text-[15.5px] leading-[1.68]"
+                    style={{ color: 'var(--ink)' }}
                   >
-                    <div
-                      className={
-                        isTriage
-                          ? "w-5 h-5 rounded-full bg-amber-100 border border-amber-300/80 flex items-center justify-center shrink-0 mt-0.5 text-amber-700"
-                          : "w-5 h-5 rounded-full bg-brand-pink-100 border border-brand-pink-200/60 flex items-center justify-center shrink-0 mt-0.5 text-brand-pink-600"
-                      }
-                    >
-                      <span
-                        className={
-                          isTriage
-                            ? "w-1.5 h-1.5 rounded-full bg-amber-600"
-                            : "w-1.5 h-1.5 rounded-full bg-brand-pink-600"
-                        }
-                      />
-                    </div>
-                    <div className="flex-1 text-[14px] sm:text-[15px] leading-relaxed text-text-primary">
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full shrink-0 mt-[10px]"
+                      style={{ backgroundColor: 'var(--mauve-deep)' }}
+                    />
+                    <div className="flex-1 min-w-0">
                       {title && (
-                        <span
-                          className={
-                            isTriage
-                              ? "font-bold text-amber-950 font-heading block sm:inline sm:mr-1.5"
-                              : "font-bold text-brand-indigo-700 font-heading block sm:inline sm:mr-1.5"
-                          }
-                        >
-                          {title}
-                        </span>
+                        <strong className="font-bold mr-1.5" style={{ color: 'var(--ink)' }}>
+                          {renderInlineTokens(title, activeGlossary?.key ?? null, handleToggleTerm)}
+                        </strong>
                       )}
-                      <span>{formatInlineText(desc, isTriage)}</span>
+                      <span>
+                        {renderInlineTokens(desc, activeGlossary?.key ?? null, handleToggleTerm)}
+                      </span>
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           );
         }
 
         return null;
       })}
 
-      {/* Doctor's Education / Disclaimer Callout */}
+      {/* Editorial Left-Rule Doctor's Annotation (Identity Motif) */}
       {doctorNote && (
-        <div className="mt-4 p-3.5 sm:p-4 rounded-2xl bg-brand-indigo-50/70 border border-brand-indigo-100 text-left">
-          <div className="flex items-center gap-1.5 text-brand-indigo-700 font-heading font-bold text-xs uppercase tracking-wider mb-1">
-            <Info className="w-3.5 h-3.5 text-brand-indigo-600" />
-            <span>Catatan Edukasi Dokter</span>
-          </div>
-          <p className="text-xs sm:text-sm text-text-secondary leading-relaxed font-medium">
-            {formatInlineText(doctorNote, isTriage)}
+        <div
+          className="mt-4 pl-3.5 py-2 border-l-[2.5px] text-left space-y-1"
+          style={{ borderColor: 'var(--mauve)' }}
+        >
+          <p className="text-[12.5px] font-bold" style={{ color: 'var(--mauve-deep)' }}>
+            Catatan edukasi dokter
+          </p>
+          <p className="text-[14px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+            {renderInlineTokens(doctorNote, activeGlossary?.key ?? null, handleToggleTerm)}
           </p>
         </div>
       )}
 
-      {/* USG Transparency Notice Callout */}
+      {/* USG Transparency Callout */}
       {usgNotice && (
-        <div className="mt-3 p-3.5 sm:p-4 rounded-2xl bg-brand-pink-50/70 border border-brand-pink-200/60 text-left">
-          <div className="flex items-center gap-1.5 text-brand-pink-700 font-heading font-bold text-xs uppercase tracking-wider mb-1">
-            <Activity className="w-3.5 h-3.5 text-brand-pink-600" />
-            <span>Catatan Foto USG / Medis</span>
-          </div>
-          <p className="text-xs sm:text-sm text-text-secondary leading-relaxed font-medium">
-            {formatInlineText(usgNotice, isTriage)}
+        <div
+          className="mt-3 rounded-[12px] p-3.5 border text-left space-y-1"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--rule)',
+          }}
+        >
+          <p className="text-[12.5px] font-bold" style={{ color: 'var(--mauve-deep)' }}>
+            Arahan pemeriksaan foto USG
+          </p>
+          <p className="text-[14px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+            {renderInlineTokens(usgNotice, activeGlossary?.key ?? null, handleToggleTerm)}
           </p>
         </div>
       )}
@@ -284,231 +362,332 @@ function StructuredMessageContent({ rawText, isTriage }: { rawText: string; isTr
   );
 }
 
-export default function ChatBubble({ message, patientContext }: ChatBubbleProps) {
+export default function ChatBubble({
+  message,
+  patientContext,
+  onRetry,
+  onOpenClinicDrawer,
+}: ChatBubbleProps) {
   const isUser = message.role === 'user';
   const isTriage = message.role === 'system_triage';
   const isInfo = message.role === 'system_info';
   const isLimit = message.role === 'system_limit';
+  const isError = message.role === 'system_error';
+  const formattedTime = formatTimeWIB(message.timestamp);
 
-  // ── Session Limit Card ──
-  if (isLimit) {
-    const waUrl = buildWhatsAppAppointmentUrl(patientContext, "Sesi konsultasi AI ArisMom selesai, ingin reservasi tatap muka.");
+  // ── Connection / Server Error: Calm, Neutral Recovery Card ──
+  if (isError) {
     return (
-      <div className="flex w-full mb-8 justify-center animate-fadeIn">
-        <div className="glass-card p-6 sm:p-8 rounded-[28px] max-w-lg w-full text-center border border-brand-indigo-200/30">
-          <div className="flex flex-col items-center gap-4 w-full">
-            <div className="w-14 h-14 rounded-full bg-brand-indigo-50 border border-brand-indigo-200/50 flex items-center justify-center">
-              <Info className="w-6 h-6 text-brand-indigo-500" />
-            </div>
-            <h3 className="text-brand-indigo-700 font-heading font-bold uppercase tracking-wider text-xs">
-              Sesi Konsultasi AI Selesai
-            </h3>
-            <p className="text-sm sm:text-base text-text-primary leading-relaxed font-medium">
-              {message.content}
-            </p>
+      <div className="w-full my-5 animate-rise">
+        <div
+          role="status"
+          className="rounded-[14px] p-4 sm:p-5 border space-y-3"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--rule)',
+          }}
+        >
+          <div className="flex items-center gap-2 text-[13.5px] font-bold" style={{ color: 'var(--muted)' }}>
+            <WifiOff aria-hidden="true" className="w-4 h-4 shrink-0" />
+            <span>Koneksi belum berhasil</span>
+          </div>
+          <p className="text-[15px] leading-relaxed" style={{ color: 'var(--ink)' }}>
+            {message.content}
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="tap-target pressable px-4 rounded-[10px] font-bold text-[14px] inline-flex items-center gap-1.5"
+                style={{ backgroundColor: 'var(--btn-bg)', color: 'var(--btn-fg)' }}
+              >
+                <RotateCw aria-hidden="true" className="w-4 h-4" />
+                Kirim ulang pesan
+              </button>
+            )}
+            <a
+              href={buildWhatsAppAppointmentUrl(patientContext)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tap-target pressable px-3.5 rounded-[10px] border font-bold text-[14px] inline-flex items-center gap-1.5 no-underline"
+              style={{
+                backgroundColor: 'var(--paper)',
+                borderColor: 'var(--rule)',
+                color: 'var(--mauve-deep)',
+              }}
+            >
+              <MessageCircle aria-hidden="true" className="w-4 h-4" />
+              Hubungi WhatsApp klinik
+            </a>
+          </div>
+          <p className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>
+            Bila Mommy mengalami gejala darurat sekarang, jangan menunggu balasan:{' '}
+            <a
+              href={`tel:${CLINIC_CONFIG.emergencyNumber}`}
+              className="font-bold underline underline-offset-4"
+              style={{ color: 'var(--red)' }}
+            >
+              telepon 119
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Session Limit Reached Card ──
+  if (isLimit) {
+    const waUrl = buildWhatsAppAppointmentUrl(
+      patientContext,
+      'Sesi konsultasi awal ArisMom selesai, ingin melanjutkan jadwal periksa langsung.'
+    );
+    return (
+      <div className="w-full my-6 animate-rise">
+        <div
+          className="rounded-[16px] p-5 sm:p-6 border space-y-3.5"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--rule)',
+          }}
+        >
+          <h3 className="font-editorial text-[20px] font-medium" style={{ color: 'var(--ink)' }}>
+            Sesi edukasi awal telah selesai
+          </h3>
+          <p className="text-[15px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+            {message.content}
+          </p>
+          <div className="flex flex-wrap gap-2.5 pt-1">
             <a
               href={waUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="tap-target w-full bg-brand-pink-600 hover:bg-brand-pink-700 text-white px-6 py-3.5 rounded-[24px] font-bold text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 shadow-btn-rose transition-all press-feedback cursor-pointer focus-ring"
+              className="tap-target pressable px-5 rounded-[12px] font-bold text-[14.5px] inline-flex items-center gap-2 no-underline"
+              style={{ backgroundColor: 'var(--btn-bg)', color: 'var(--btn-fg)' }}
             >
-              <MessageCircle className="w-4 h-4" />
-              Lanjut Reservasi via WhatsApp Klinik
+              <MessageCircle aria-hidden="true" className="w-4 h-4" />
+              Lanjutkan ke WhatsApp Klinik
             </a>
+            {onOpenClinicDrawer && (
+              <button
+                type="button"
+                onClick={onOpenClinicDrawer}
+                className="tap-target pressable px-4 rounded-[12px] border font-semibold text-[14px]"
+                style={{
+                  backgroundColor: 'var(--paper)',
+                  borderColor: 'var(--rule)',
+                  color: 'var(--ink)',
+                }}
+              >
+                Lihat jadwal praktik
+              </button>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  // ── System Info Message ──
+  // ── System Info Line ──
   if (isInfo) {
     return (
-      <div className="flex justify-center w-full my-6 animate-fadeIn">
-        <span className="text-xs text-text-secondary font-semibold bg-brand-pink-50/60 border border-brand-pink-100/30 px-4 py-2 rounded-full">
+      <div className="w-full my-4 text-center animate-rise">
+        <span
+          className="inline-block text-[13px] font-medium px-3.5 py-1.5 rounded-full border"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--rule)',
+            color: 'var(--muted)',
+          }}
+        >
           {message.content}
         </span>
       </div>
     );
   }
 
-  // ── Triage / Medical Symptom Warning (Peringatan Gejala Medis) ──
+  // ── Clinical Symptom Triage Card (Red-Flag Warning) ──
   if (isTriage) {
     const waUrl = buildWhatsAppAppointmentUrl(
       patientContext,
-      `Peringatan triase darurat: ${message.content.slice(0, 120)}`
+      `Perhatian gejala medis: ${message.content.slice(0, 120)}`
     );
 
-    const formattedTime = (
-      message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now())
-    ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
     return (
-      <div className="flex w-full mb-6 sm:mb-7 justify-start animate-fadeIn">
-        <div className="flex gap-2.5 sm:gap-3.5 max-w-2xl w-full justify-start">
-
-          {/* Emergency / Triage Avatar */}
-          <div className="flex w-9 h-9 sm:w-10 sm:h-10 rounded-2xl mt-1 items-center justify-center shrink-0 bg-gradient-to-br from-amber-500 to-amber-600 text-white shadow-soft-md border border-amber-400/40">
-            <AlertTriangle className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-white animate-breathe" />
+      <article className="w-full my-6 animate-rise" aria-label="Peringatan triase medis">
+        <div
+          className="rounded-[16px] p-4 sm:p-5 border space-y-4"
+          style={{
+            backgroundColor: 'var(--amber-bg)',
+            borderColor: 'var(--amber-rule)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-3 border-b pb-3" style={{ borderColor: 'var(--amber-rule)' }}>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle
+                aria-hidden="true"
+                className="w-5 h-5 shrink-0 mt-0.5"
+                style={{ color: 'var(--amber-ink)' }}
+              />
+              <div>
+                <h3 className="text-[15.5px] font-bold leading-snug" style={{ color: 'var(--amber-ink)' }}>
+                  Perhatian gejala medis yang perlu segera diperiksa
+                </h3>
+                <p className="text-[13px] mt-0.5" style={{ color: 'var(--amber-ink)' }}>
+                  ArisMom · {CLINIC_CONFIG.doctorShortName} {formattedTime ? `· ${formattedTime}` : ''}
+                </p>
+              </div>
+            </div>
           </div>
 
-          {/* Bubble Content & Clinical Metadata */}
-          <div className="flex flex-col gap-1 w-full items-start">
-            <div className="flex items-center gap-2 mb-1 pl-1">
-              <span className="text-[11px] font-heading font-bold text-brand-indigo-700 uppercase tracking-wider">
-                ArisMom AI • {CLINIC_CONFIG.doctorName}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-extrabold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300/80 shadow-xs">
-                <AlertTriangle className="w-2.5 h-2.5 text-amber-700" />
-                Triase Medis
-              </span>
+          <StructuredEditorialContent rawText={message.content} />
+
+          <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--amber-rule)' }}>
+            <p className="text-[13.5px] font-bold" style={{ color: 'var(--amber-ink)' }}>
+              Langkah cepat yang disarankan:
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <a
+                href={`tel:${CLINIC_CONFIG.emergencyNumber}`}
+                className="tap-target pressable flex-1 min-h-[48px] px-4 rounded-[12px] font-bold text-[14.5px] inline-flex items-center justify-center gap-2 no-underline"
+                style={{ backgroundColor: 'var(--red-btn)', color: 'var(--red-btn-fg)' }}
+              >
+                <Phone aria-hidden="true" className="w-4 h-4" />
+                <span>Telepon IGD 119</span>
+              </a>
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="tap-target pressable flex-1 min-h-[48px] px-4 rounded-[12px] font-bold text-[14.5px] inline-flex items-center justify-center gap-2 no-underline"
+                style={{ backgroundColor: 'var(--btn-bg)', color: 'var(--btn-fg)' }}
+              >
+                <MessageCircle aria-hidden="true" className="w-4 h-4" />
+                <span>Hubungi WhatsApp Klinik</span>
+              </a>
             </div>
-
-            {/* Warning Card Bubble Container */}
-            <div className="w-full rounded-[26px] rounded-tl-md border-2 border-amber-300/80 bg-gradient-to-b from-amber-50/90 via-amber-50/40 to-white/95 p-4.5 sm:p-6 shadow-soft-lg transition-all text-left">
-              
-              {/* Internal Clinical Alert Header Banner */}
-              <div className="flex items-start sm:items-center gap-3 p-3 sm:p-3.5 rounded-2xl bg-amber-100/70 border border-amber-200/80 mb-4">
-                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5 sm:mt-0">
-                  <AlertTriangle className="w-4.5 h-4.5 text-white" />
-                </div>
-                <div className="flex flex-col">
-                  <h3 className="font-heading font-extrabold text-amber-950 text-xs sm:text-sm tracking-wider uppercase">
-                    Peringatan Gejala Medis
-                  </h3>
-                  <p className="text-[11px] sm:text-xs text-amber-900/80 font-medium leading-snug">
-                    Evaluasi klinis mendeteksi gejala yang memerlukan perhatian dan penanganan medis segera.
-                  </p>
-                </div>
-              </div>
-
-              {/* Structured Message Body (Left-aligned, spaced, lists, medical terms) */}
-              <StructuredMessageContent rawText={message.content} isTriage={true} />
-
-              {/* Emergency Action Bar */}
-              <div className="mt-5 pt-4 border-t border-amber-200/70">
-                <div className="text-[11px] font-heading font-bold text-amber-950 uppercase tracking-wider mb-2.5">
-                  Rekomendasi Tindakan Segera:
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2.5 w-full">
-                  <a
-                    href="tel:119"
-                    className="tap-target flex-1 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white px-5 py-3.5 rounded-2xl font-heading font-bold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-soft-md transition-all press-feedback cursor-pointer focus-ring"
-                    aria-label="Panggil IGD 119"
-                  >
-                    <Phone className="w-4 h-4 text-white" />
-                    <span>Panggil IGD (119)</span>
-                  </a>
-                  <a
-                    href={waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="tap-target flex-1 bg-brand-pink-600 hover:bg-brand-pink-700 active:bg-brand-pink-800 text-white px-5 py-3.5 rounded-2xl font-heading font-bold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-btn-rose transition-all press-feedback cursor-pointer focus-ring"
-                    aria-label="Chat WhatsApp Klinik Arissa"
-                  >
-                    <MessageCircle className="w-4 h-4 text-white" />
-                    <span>WhatsApp Klinik</span>
-                  </a>
-                </div>
-              </div>
-
-            </div>
-
-            <span className="text-[10px] text-text-secondary font-semibold mt-1 px-1">
-              ArisMom AI • Triase • {formattedTime}
-            </span>
           </div>
-
         </div>
+      </article>
+    );
+  }
+
+  // ── Patient Message Bubble (Matches ConversationStart Blush Bubble 1:1) ──
+  if (isUser) {
+    return (
+      <div className="w-full my-4 flex flex-col items-end animate-rise">
+        {message.hasImage && (
+          <div
+            className="mb-2 p-1.5 rounded-[14px] border overflow-hidden w-48"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--rule)' }}
+          >
+            {message.imageData ? (
+              <img
+                src={message.imageData}
+                alt="Foto lampiran keluhan Mommy"
+                width={192}
+                height={128}
+                className="w-full h-32 object-cover rounded-[10px]"
+              />
+            ) : (
+              <div
+                className="w-full h-24 rounded-[10px] flex items-center justify-center text-[12.5px] font-semibold px-2 text-center"
+                style={{ backgroundColor: 'var(--blush)', color: 'var(--ink)' }}
+              >
+                Foto lampiran terkirim
+              </div>
+            )}
+          </div>
+        )}
+
+        <div
+          className="max-w-[88%] sm:max-w-[78%] rounded-[18px] rounded-br-[6px] px-4 py-3 text-left"
+          style={{ backgroundColor: 'var(--blush)', color: 'var(--ink)' }}
+        >
+          <p className="whitespace-pre-wrap text-[15.5px] leading-[1.6] break-words">
+            {message.content}
+          </p>
+        </div>
+
+        <span className="text-[12px] mt-1 px-1" style={{ color: 'var(--muted)' }}>
+          {patientContext?.name || 'Mommy'} {formattedTime ? `· ${formattedTime}` : ''}
+        </span>
       </div>
     );
   }
 
-  // Check if AI message suggests clinic visit
-  const mentionsClinic = !isUser && (
-    message.content.includes("Klinik Arissa") ||
-    message.content.includes("dr. Kemas Anhar") ||
-    message.content.includes("pemeriksaan fisik") ||
-    message.content.includes("USG langsung")
-  );
+  // ── ArisMom Editorial Clinical Note (Unboxed on Warm Paper Canvas) ──
+  const mentionsClinic =
+    message.content.includes('Klinik Arissa') ||
+    message.content.includes('dr. Kemas Anhar') ||
+    message.content.includes('pemeriksaan fisik') ||
+    message.content.includes('USG langsung');
 
-  const formattedTime = (
-    message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now())
-  ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-  // ── Standard Chat Bubbles ──
   return (
-    <div className={`flex w-full mb-5 sm:mb-6 ${isUser ? 'justify-end' : 'justify-start'} animate-fadeIn`}>
-      <div className={`flex gap-2.5 sm:gap-3.5 max-w-2xl w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
-
-        {/* AI Avatar */}
-        {!isUser && (
-          <div className="flex w-9 h-9 sm:w-10 sm:h-10 rounded-2xl mt-1 items-center justify-center shrink-0 bg-brand-pink-600 text-white shadow-soft-md border border-brand-pink-500/20">
-            <Activity className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
-          </div>
-        )}
-
-        {/* Bubble Content & Metadata */}
-        <div className={`flex flex-col gap-1 w-full ${isUser ? 'items-end' : 'items-start'}`}>
-          {!isUser && (
-            <div className="flex items-center gap-2 mb-1 text-[11px] font-heading font-bold text-brand-pink-600 uppercase tracking-wider pl-1">
-              ArisMom AI • {CLINIC_CONFIG.doctorName}
-            </div>
-          )}
-
-          {/* User image attachment */}
-          {message.hasImage && isUser && (
-            <div className="mb-2 p-1.5 bg-white rounded-[20px] overflow-hidden border border-brand-pink-200/30 shadow-soft-md w-44 sm:w-48">
-              <div className="h-24 sm:h-28 w-full bg-brand-pink-50 rounded-2xl flex items-center justify-center border border-brand-pink-100/30 overflow-hidden">
-                {message.imageData ? (
-                  <img src={message.imageData} alt="USG Mommy" className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-[10px] text-text-secondary font-bold uppercase tracking-wider text-center px-2">Gambar USG</span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Bubble */}
-          <div
-            className={
-              isUser
-                ? 'bg-brand-pink-100/70 p-4 sm:p-5 rounded-[24px] rounded-tr-lg max-w-[85%] sm:max-w-md shadow-soft-md w-fit border border-brand-pink-200/30 transition-all text-left'
-                : 'glass-card p-4.5 sm:p-5.5 rounded-[24px] rounded-tl-lg shadow-soft-md w-full transition-all text-left'
-            }
-          >
-            {isUser ? (
-              <p className="whitespace-pre-wrap text-[15px] sm:text-base leading-[1.75] text-text-primary font-medium text-left">
-                {message.content}
-              </p>
-            ) : (
-              <StructuredMessageContent rawText={message.content} isTriage={false} />
-            )}
-
-            {/* Quick Action Button for AI response recommending Clinic */}
-            {mentionsClinic && (
-              <div className="mt-3.5 pt-3 border-t border-brand-pink-200/25 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-text-secondary font-semibold">
-                  Jadwal: {CLINIC_CONFIG.schedule}
-                </span>
-                <a
-                  href={buildWhatsAppAppointmentUrl(patientContext, "Tanya jadwal & janji temu")}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="tap-target inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-pink-50 hover:bg-brand-pink-100 text-brand-pink-700 border border-brand-pink-200/40 rounded-xl text-xs font-bold transition-all press-feedback"
-                >
-                  <MessageCircle className="w-3.5 h-3.5 text-brand-pink-600" />
-                  Chat WhatsApp Klinik <ArrowUpRight className="w-3 h-3" />
-                </a>
-              </div>
-            )}
-          </div>
-
-          <span className="text-[10px] text-text-secondary font-semibold mt-1 px-1">
-            {isUser ? 'Mommy \u2022 ' : ''}{formattedTime}
+    <article
+      className="w-full my-6 pb-5 border-b animate-rise"
+      style={{ borderColor: 'var(--rule)' }}
+    >
+      {/* Specialist Note Header with Real ArisMom Portrait Mark */}
+      <div className="flex items-center gap-2.5 mb-3">
+        <div
+          className="w-7 h-7 rounded-[8px] border overflow-hidden p-0.5 shrink-0"
+          style={{ backgroundColor: '#FFFFFF', borderColor: 'var(--rule)' }}
+        >
+          <img
+            src={logo}
+            alt="ArisMom"
+            width={28}
+            height={28}
+            className="w-full h-full object-contain"
+          />
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+          <span className="font-bold" style={{ color: 'var(--ink)' }}>
+            ArisMom
+          </span>
+          <span style={{ color: 'var(--muted)' }}>
+            {CLINIC_CONFIG.doctorShortName} {formattedTime ? `· ${formattedTime}` : ''}
           </span>
         </div>
       </div>
-    </div>
+
+      <StructuredEditorialContent rawText={message.content} />
+
+      {mentionsClinic && (
+        <div className="mt-4 pt-3 flex flex-wrap items-center gap-2.5">
+          {onOpenClinicDrawer && (
+            <button
+              type="button"
+              onClick={onOpenClinicDrawer}
+              className="tap-target pressable px-3.5 rounded-[10px] border text-[13.5px] font-bold inline-flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--mauve)',
+                color: 'var(--mauve-deep)',
+              }}
+            >
+              <Calendar aria-hidden="true" className="w-4 h-4" />
+              <span>Jadwal & ringkasan WA klinik</span>
+            </button>
+          )}
+          <a
+            href={buildWhatsAppAppointmentUrl(patientContext, 'Ingin menanyakan jadwal pemeriksaan di klinik.')}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="tap-target pressable px-3.5 rounded-[10px] border text-[13.5px] font-semibold inline-flex items-center gap-1.5 no-underline"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--rule)',
+              color: 'var(--ink)',
+            }}
+          >
+            <MessageCircle aria-hidden="true" className="w-4 h-4" style={{ color: 'var(--mauve-deep)' }} />
+            <span>Buka WhatsApp klinik</span>
+          </a>
+        </div>
+      )}
+    </article>
   );
 }

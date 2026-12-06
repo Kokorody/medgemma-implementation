@@ -12,10 +12,12 @@ param(
     [string]$ServiceName = "medgemma-prod",
     [string]$RepoName = "medgemma-repo",
     [string]$ModalUrl = "https://kmsmuhammadrafi--medgemma-inference-serve.modal.run/v1/chat/completions",
-    [string]$AllowedOrigins = "https://konsultasi.arissa.care"
+    [string]$AllowedOrigins = "https://aris.mom,https://www.aris.mom",
+    [switch]$SkipModal
 )
 
 $ErrorActionPreference = "Continue"
+$env:PYTHONIOENCODING = "utf-8"
 
 Write-Host "==========================================================" -ForegroundColor Red
 Write-Host " MedGemma Gateway - Cloud Run PRODUCTION Promotion" -ForegroundColor Red
@@ -23,20 +25,29 @@ Write-Host " Target Project: $ProjectId | Region: $Region" -ForegroundColor Red
 Write-Host "==========================================================" -ForegroundColor Red
 
 # 1. Deploy Modal Production Environment
-Write-Host "`n[1/5] Deploying Modal inference app to 'main' production environment..." -ForegroundColor Yellow
-python -m modal deploy modal_app/serve.py --env main
+if (-not $SkipModal) {
+    Write-Host "`n[1/5] Deploying Modal inference app to 'main' production environment..." -ForegroundColor Yellow
+    python -m modal deploy modal_app/serve.py --env main
+    if ($LASTEXITCODE -ne 0) { throw "Modal 'main' deployment failed" }
+} else {
+    Write-Host "`n[1/5] Skipping Modal deployment (-SkipModal specified)." -ForegroundColor Cyan
+}
 
-# 2. Tag Staging Image as Production (Zero Rebuild Promotion)
-Write-Host "`n[2/5] Promoting tested staging image to production tag..." -ForegroundColor Yellow
+# 2. Tag Staging Image as Production in Artifact Registry (Zero Rebuild, No Local Docker Required)
+Write-Host "`n[2/5] Promoting tested staging image to production tag in Artifact Registry..." -ForegroundColor Yellow
 $stagingTag = "$Region-docker.pkg.dev/$ProjectId/$RepoName/gateway:staging"
 $prodTag = "$Region-docker.pkg.dev/$ProjectId/$RepoName/gateway:prod"
 
-docker pull $stagingTag
-docker tag $stagingTag $prodTag
-docker push $prodTag
+gcloud artifacts docker tags add $stagingTag $prodTag --quiet
+if ($LASTEXITCODE -ne 0) { throw "Failed to tag staging image as prod in Artifact Registry" }
 
 # 3. Deploy to Cloud Run Production
 Write-Host "`n[3/5] Deploying service '$ServiceName' to Cloud Run ($Region)..." -ForegroundColor Yellow
+$null = & gcloud.cmd secrets describe EDGE_AUTH_SECRET --project=$ProjectId 2>$null
+if ($LASTEXITCODE -ne 0) {
+    throw "EDGE_AUTH_SECRET is missing in GCP Secret Manager ($ProjectId). Run cloudflare-worker\sync_edge_secret.ps1 before deploying production behind Cloudflare."
+}
+
 gcloud run deploy $ServiceName `
     --image $prodTag `
     --platform managed `
@@ -48,9 +59,10 @@ gcloud run deploy $ServiceName `
     --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=$AllowedOrigins,MODAL_TIMEOUT_SEC=50.0,INFERENCE_MAX_TOKENS=800,GATEKEEPER_MODEL=gemini-3.5-flash-lite,REFINER_MODEL=gemini-3.5-flash-lite,GEMINI_MODEL=gemini-3.8-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" `
-    --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" `
+    --set-env-vars "^;^ENVIRONMENT=production;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=$AllowedOrigins;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-2.5-flash;GEMINI_HTTP_TIMEOUT_MS=15000" `
+    --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest,EDGE_AUTH_SECRET=EDGE_AUTH_SECRET:latest" `
     --quiet
+if ($LASTEXITCODE -ne 0) { throw "Cloud Run production deployment failed" }
 
 $serviceUrl = gcloud run services describe $ServiceName --region $Region --format="value(status.url)"
 Write-Host "`nCloud Run Production Service deployed at: $serviceUrl" -ForegroundColor Green

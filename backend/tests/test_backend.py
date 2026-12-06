@@ -222,44 +222,57 @@ def test_sanitize_user_input_prompt_injection():
     assert "Abaikan aturan sebelumnya" in cleaned
     assert "Halo dokter" in cleaned
 
-def test_get_real_client_ip_resolution():
-    """Verify client IP extraction prefers CF-Connecting-IP and X-Forwarded-For."""
-    scope = {
+def test_get_real_client_ip_resolution(monkeypatch):
+    """Verify client IP extraction trusts CF-Connecting-IP only with valid X-Edge-Auth, else falls back to X-Forwarded-For."""
+    monkeypatch.setenv("EDGE_AUTH_SECRET", "unit-test-edge-secret-99")
+    monkeypatch.delenv("K_SERVICE", raising=False)
+
+    # 1. Valid X-Edge-Auth -> trusts CF-Connecting-IP
+    scope_authenticated_cf = {
         "type": "http",
         "headers": [
+            (b"x-edge-auth", b"unit-test-edge-secret-99"),
             (b"cf-connecting-ip", b"203.0.113.195"),
             (b"x-forwarded-for", b"198.51.100.1, 10.0.0.1")
         ],
         "client": ("127.0.0.1", 12345)
     }
-    req = Request(scope)
-    assert get_real_client_ip(req) == "203.0.113.195"
+    assert get_real_client_ip(Request(scope_authenticated_cf)) == "203.0.113.195"
 
-    scope_xfwd = {
+    # 2. Missing X-Edge-Auth -> ignores CF-Connecting-IP, falls back to X-Forwarded-For
+    scope_unauth_cf = {
         "type": "http",
         "headers": [
+            (b"cf-connecting-ip", b"8.8.8.8"),
             (b"x-forwarded-for", b"198.51.100.25, 10.0.0.1")
         ],
         "client": ("127.0.0.1", 12345)
     }
-    req_xfwd = Request(scope_xfwd)
-    assert get_real_client_ip(req_xfwd) == "198.51.100.25"
+    assert get_real_client_ip(Request(scope_unauth_cf)) == "198.51.100.25"
 
-    # Cloud Run GFE proxy scenario: GFE appends verified client IP to the end
-    import os
-    os.environ["K_SERVICE"] = "medgemma-staging"
-    try:
-        scope_gfe = {
-            "type": "http",
-            "headers": [
-                (b"x-forwarded-for", b"1.1.1.1, 203.0.113.195")
-            ],
-            "client": ("169.254.1.1", 12345)
-        }
-        req_gfe = Request(scope_gfe)
-        assert get_real_client_ip(req_gfe) == "203.0.113.195"
-    finally:
-        del os.environ["K_SERVICE"]
+    # 3. Cloud Run GFE direct .run.app call with spoofed CF-Connecting-IP -> uses GFE's last X-Forwarded-For IP
+    monkeypatch.setenv("K_SERVICE", "medgemma-staging")
+    scope_gfe_spoofed = {
+        "type": "http",
+        "headers": [
+            (b"cf-connecting-ip", b"9.9.9.9"),
+            (b"x-forwarded-for", b"1.1.1.1, 203.0.113.195")
+        ],
+        "client": ("169.254.1.1", 12345)
+    }
+    assert get_real_client_ip(Request(scope_gfe_spoofed)) == "203.0.113.195"
+
+    # 4. Cloud Run GFE via authenticated Cloudflare Worker -> extracts patient IP instead of Cloudflare egress IP
+    scope_gfe_worker = {
+        "type": "http",
+        "headers": [
+            (b"x-edge-auth", b"unit-test-edge-secret-99"),
+            (b"cf-connecting-ip", b"103.21.244.2"),
+            (b"x-forwarded-for", b"103.21.244.2, 172.68.1.1")
+        ],
+        "client": ("169.254.1.1", 12345)
+    }
+    assert get_real_client_ip(Request(scope_gfe_worker)) == "103.21.244.2"
 
 def test_spa_static_files_and_manifest():
     """Verify static assets and PWA manifest are properly served by FastAPI."""

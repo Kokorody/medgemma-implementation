@@ -1,5 +1,6 @@
 import os
 import re
+import hmac
 import base64
 import logging
 import asyncio
@@ -43,7 +44,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GATEKEEPER_MODEL = os.getenv("GATEKEEPER_MODEL", "gemini-3.5-flash-lite")
 REFINER_MODEL = os.getenv("REFINER_MODEL", "gemini-3.5-flash-lite")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash")
+GEMINI_HTTP_TIMEOUT_MS = int(os.getenv("GEMINI_HTTP_TIMEOUT_MS", "15000"))
 RATE_LIMIT_CHAT = os.getenv("RATE_LIMIT_CHAT", "20/minute")
 MAX_IMAGE_SIZE_MB = int(os.getenv("MAX_IMAGE_SIZE_MB", "5"))
 ALLOWED_ORIGINS_STR = os.getenv("ALLOWED_ORIGINS", "")
@@ -67,8 +69,11 @@ genai_client = None
 if GEMINI_API_KEY:
     try:
         from google import genai
-        genai_client = genai.Client(api_key=GEMINI_API_KEY)
-        logger.info("Google GenAI client initialized successfully.")
+        genai_client = genai.Client(
+            api_key=GEMINI_API_KEY,
+            http_options={"timeout": GEMINI_HTTP_TIMEOUT_MS},
+        )
+        logger.info(f"Google GenAI client initialized successfully (timeout={GEMINI_HTTP_TIMEOUT_MS}ms).")
     except Exception as e:
         logger.warning(f"Could not initialize Google GenAI SDK: {e}. Falling back if needed.")
 else:
@@ -113,8 +118,10 @@ TRUSTED_PROXIES = {
 
 def get_real_client_ip(request: Request) -> str:
     """
-    Extracts the real client IP address behind reverse proxies (Cloudflare, Cloud Run GFE, Nginx).
-    Only inspects forwarding headers if direct peer is a trusted proxy or environment is Cloud Run.
+    Extracts the real client IP address behind reverse proxies (Cloudflare Worker, Cloud Run GFE, Nginx).
+    Trusts `cf-connecting-ip` ONLY when `X-Edge-Auth` matches `EDGE_AUTH_SECRET` in constant time,
+    preventing attackers from bypassing per-patient rate limits by spoofing `CF-Connecting-IP` directly
+    against the `*.run.app` URL. Otherwise falls back to Cloud Run GFE's verified `X-Forwarded-For` IP.
     """
     peer_ip = request.client.host if request.client and request.client.host else "127.0.0.1"
     is_cloud_run = bool(os.getenv("K_SERVICE"))
@@ -127,9 +134,19 @@ def get_real_client_ip(request: Request) -> str:
         peer_ip == "testclient"
     )
     if is_trusted:
-        cf_ip = request.headers.get("cf-connecting-ip")
-        if cf_ip and cf_ip.strip():
-            return cf_ip.strip()
+        edge_secret = os.getenv("EDGE_AUTH_SECRET", "").strip()
+        provided_edge_auth = (request.headers.get("x-edge-auth") or "").strip()
+        if (
+            edge_secret
+            and provided_edge_auth
+            and hmac.compare_digest(
+                provided_edge_auth.encode("utf-8"),
+                edge_secret.encode("utf-8"),
+            )
+        ):
+            cf_ip = request.headers.get("cf-connecting-ip")
+            if cf_ip and cf_ip.strip():
+                return cf_ip.strip()
         
         forwarded_for = request.headers.get("x-forwarded-for")
         if forwarded_for and forwarded_for.strip():
@@ -201,10 +218,8 @@ async def add_security_headers(request: Request, call_next):
 # -------------------------------------------------------------------
 # Pydantic Schemas, Cryptographic Session Token & Payload Validation
 # -------------------------------------------------------------------
-import hmac
 import hashlib
 import json
-import base64
 import time
 import unicodedata
 
@@ -1076,8 +1091,67 @@ async def _invoke_modal_medgemma(
         return "", usage
     return combined, usage
 
-def _execute_genai_call_with_retry(model_name: str, contents: Any, system_prompt: str, temperature: float) -> str:
-    """Synchronous executor function wrapped in tenacity retry with exponential backoff."""
+def _build_gemini_config(model_name: str, system_prompt: str, temperature: float) -> Dict[str, Any]:
+    cfg: Dict[str, Any] = {
+        "system_instruction": system_prompt,
+        "temperature": temperature,
+    }
+    if "2.5" in model_name:
+        cfg["thinking_config"] = {"thinking_budget": 0}
+    return cfg
+
+
+def _candidate_gemini_models(primary_model: str) -> List[str]:
+    ordered = [primary_model, GEMINI_FALLBACK_MODEL, "gemini-2.5-flash", GATEKEEPER_MODEL]
+    seen: set[str] = set()
+    result: List[str] = []
+    for m in ordered:
+        if m and m not in seen:
+            seen.add(m)
+            result.append(m)
+    return result
+
+
+async def _stream_gemini_chunks(
+    primary_model: str,
+    contents: Any,
+    system_prompt: str,
+    temperature: float,
+):
+    """Streams text chunks from primary Gemini model, cascading across independent fallback pools if connection/5xx fails before first token."""
+    if not genai_client:
+        return
+    candidates = _candidate_gemini_models(primary_model)
+    for idx, model_name in enumerate(candidates):
+        emitted_any = False
+        try:
+            cfg = _build_gemini_config(model_name, system_prompt, temperature)
+            stream_obj = await genai_client.aio.models.generate_content_stream(
+                model=model_name,
+                contents=contents,
+                config=cfg,
+            )
+            async for chunk in stream_obj:
+                if chunk.text:
+                    emitted_any = True
+                    yield chunk.text
+            return
+        except Exception as err:
+            if emitted_any or idx == len(candidates) - 1:
+                logger.error(f"Gemini stream ended with error on {model_name}: {err}")
+                return
+            next_model = candidates[idx + 1]
+            logger.warning(f"Gemini stream failed on {model_name} ({err}). Failing over to {next_model}...")
+
+
+def _execute_genai_call_with_retry(
+    model_name: str,
+    contents: Any,
+    system_prompt: str,
+    temperature: float,
+    max_attempts: int = 2,
+) -> str:
+    """Synchronous executor function wrapped in bounded tenacity retry."""
     try:
         from google.genai.errors import ServerError, APIError
         retry_exceptions = (ServerError, APIError, TimeoutError, ConnectionError)
@@ -1085,20 +1159,14 @@ def _execute_genai_call_with_retry(model_name: str, contents: Any, system_prompt
         retry_exceptions = (TimeoutError, ConnectionError, Exception)
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_random_exponential(multiplier=1, max=6),
+        stop=stop_after_attempt(max_attempts),
+        wait=wait_random_exponential(multiplier=0.5, max=2),
         retry=retry_if_exception_type(retry_exceptions),
         reraise=True
     )
     def _attempt():
         logger.info(f"Calling Google GenAI with model={model_name}, temp={temperature}")
-        cfg = {
-            "system_instruction": system_prompt,
-            "temperature": temperature
-        }
-        if "2.5" in model_name:
-            cfg["thinking_config"] = {"thinking_budget": 0}
-
+        cfg = _build_gemini_config(model_name, system_prompt, temperature)
         res = genai_client.models.generate_content(
             model=model_name,
             contents=contents,
@@ -1115,9 +1183,7 @@ async def call_gemini(
     override_model: Optional[str] = None
 ) -> str:
     """
-    Resilient Gemini caller with:
-    1. Tenacity exponential backoff retries for transient 503/429/timeouts.
-    2. Automatic multi-model failover (Primary -> Secondary Fallback model).
+    Resilient Gemini caller with bounded per-call timeout and multi-pool model failover.
     """
     if not genai_client:
         raise HTTPException(
@@ -1133,31 +1199,28 @@ async def call_gemini(
     
     contents = [user_content] if isinstance(user_content, str) else user_content
     primary_model = override_model or GEMINI_MODEL
-    fallback_model = GEMINI_FALLBACK_MODEL
+    candidates = _candidate_gemini_models(primary_model)
     loop = asyncio.get_running_loop()
+    last_err: Optional[Exception] = None
 
-    # Step 1: Attempt Primary Model with Retries
-    try:
-        return await loop.run_in_executor(
-            None,
-            lambda: _execute_genai_call_with_retry(primary_model, contents, system_prompt, temperature)
-        )
-    except Exception as primary_err:
-        logger.warning(f"Primary Gemini model '{primary_model}' failed after retries: {primary_err}")
-        
-        # Step 2: Attempt Fallback Model if configured and different
-        if fallback_model and fallback_model != primary_model:
-            logger.info(f"Failing over to secondary Gemini model '{fallback_model}'...")
-            try:
-                return await loop.run_in_executor(
-                    None,
-                    lambda: _execute_genai_call_with_retry(fallback_model, contents, system_prompt, temperature)
+    for idx, model_name in enumerate(candidates):
+        attempts = 2 if idx == 0 else 1
+        try:
+            return await loop.run_in_executor(
+                None,
+                lambda m=model_name, a=attempts: _execute_genai_call_with_retry(
+                    m, contents, system_prompt, temperature, max_attempts=a
                 )
-            except Exception as fb_err:
-                logger.error(f"Secondary Gemini fallback model '{fallback_model}' also failed: {fb_err}")
-                raise fb_err
-        
-        raise primary_err
+            )
+        except Exception as err:
+            last_err = err
+            if idx < len(candidates) - 1:
+                logger.warning(f"Gemini model '{model_name}' failed ({err}). Failing over to '{candidates[idx + 1]}'...")
+            else:
+                logger.error(f"All Gemini candidate models failed (last='{model_name}'): {err}")
+
+    assert last_err is not None
+    raise last_err
 
 def decode_base64_image(image_data: str) -> bytes:
     """Safely decode base64 image string (supporting data URL scheme)."""
@@ -1486,45 +1549,17 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                     )
                     accumulated_usg = ""
                     streamed_tokens = 0
-                    usg_config = {
-                        "system_instruction": USG_APPOINTMENT_GUIDANCE_PROMPT,
-                        "temperature": 0.4
-                    }
-                    if "2.5" in GEMINI_MODEL:
-                        usg_config["thinking_config"] = {"thinking_budget": 0}
-
                     if genai_client:
-                        try:
-                            stream_obj = await genai_client.aio.models.generate_content_stream(
-                                model=GEMINI_MODEL,
-                                contents=usg_input,
-                                config=usg_config
-                            )
-                            async for chunk in stream_obj:
-                                if chunk.text:
-                                    clean_chunk = chunk.text.replace("**", "")
-                                    accumulated_usg += clean_chunk
-                                    streamed_tokens += 1
-                                    yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                        except Exception as usg_stream_err:
-                            logger.warning(f"USG guidance stream failed ({usg_stream_err}). Trying fallback model {GEMINI_FALLBACK_MODEL}...")
-                            try:
-                                fb_config = {"system_instruction": USG_APPOINTMENT_GUIDANCE_PROMPT, "temperature": 0.4}
-                                if "2.5" in GEMINI_FALLBACK_MODEL:
-                                    fb_config["thinking_config"] = {"thinking_budget": 0}
-                                stream_obj = await genai_client.aio.models.generate_content_stream(
-                                    model=GEMINI_FALLBACK_MODEL,
-                                    contents=usg_input,
-                                    config=fb_config
-                                )
-                                async for chunk in stream_obj:
-                                    if chunk.text:
-                                        clean_chunk = chunk.text.replace("**", "")
-                                        accumulated_usg += clean_chunk
-                                        streamed_tokens += 1
-                                        yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                            except Exception as fb_err:
-                                logger.error(f"USG guidance fallback stream error: {fb_err}")
+                        async for raw_text in _stream_gemini_chunks(
+                            GEMINI_MODEL,
+                            usg_input,
+                            USG_APPOINTMENT_GUIDANCE_PROMPT,
+                            0.4,
+                        ):
+                            clean_chunk = raw_text.replace("**", "")
+                            accumulated_usg += clean_chunk
+                            streamed_tokens += 1
+                            yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
 
                     if not accumulated_usg:
                         accumulated_usg = DEFAULT_USG_GUIDANCE_REPLY
@@ -1823,46 +1858,18 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 streamed_tokens = 0
                 provider_used = "gemini_direct_medical"
 
-                direct_config = {
-                    "system_instruction": GEMINI_DIRECT_MEDICAL_PROMPT,
-                    "temperature": 0.4
-                }
-                if "2.5" in GEMINI_MODEL:
-                    direct_config["thinking_config"] = {"thinking_budget": 0}
-
                 logger.info(f"Executing Single-Pass Direct Medical Stream using {GEMINI_MODEL}...")
                 if genai_client:
-                    try:
-                        stream_obj = await genai_client.aio.models.generate_content_stream(
-                            model=GEMINI_MODEL,
-                            contents=direct_medical_input,
-                            config=direct_config
-                        )
-                        async for chunk in stream_obj:
-                            if chunk.text:
-                                clean_chunk = chunk.text.replace("**", "")
-                                accumulated_direct += clean_chunk
-                                streamed_tokens += 1
-                                yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                    except Exception as direct_err:
-                        logger.warning(f"Direct medical stream failed on {GEMINI_MODEL} ({direct_err}). Trying fallback model {GEMINI_FALLBACK_MODEL}...")
-                        try:
-                            fb_dir_config = {"system_instruction": GEMINI_DIRECT_MEDICAL_PROMPT, "temperature": 0.4}
-                            if "2.5" in GEMINI_FALLBACK_MODEL:
-                                fb_dir_config["thinking_config"] = {"thinking_budget": 0}
-                            stream_obj = await genai_client.aio.models.generate_content_stream(
-                                model=GEMINI_FALLBACK_MODEL,
-                                contents=direct_medical_input,
-                                config=fb_dir_config
-                            )
-                            async for chunk in stream_obj:
-                                if chunk.text:
-                                    clean_chunk = chunk.text.replace("**", "")
-                                    accumulated_direct += clean_chunk
-                                    streamed_tokens += 1
-                                    yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                        except Exception as fb_err:
-                            logger.error(f"Direct medical fallback streaming error: {fb_err}")
+                    async for raw_text in _stream_gemini_chunks(
+                        GEMINI_MODEL,
+                        direct_medical_input,
+                        GEMINI_DIRECT_MEDICAL_PROMPT,
+                        0.4,
+                    ):
+                        clean_chunk = raw_text.replace("**", "")
+                        accumulated_direct += clean_chunk
+                        streamed_tokens += 1
+                        yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
 
                 if not accumulated_direct:
                     degraded_body = (
@@ -1897,45 +1904,17 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
                 full_text = ""
                 provider_used = "general_chat"
                 streamed_tokens = 0
-                general_config = {
-                    "system_instruction": GENERAL_CHAT_PROMPT,
-                    "temperature": 0.5
-                }
-                if "2.5" in GEMINI_MODEL:
-                    general_config["thinking_config"] = {"thinking_budget": 0}
-
                 if genai_client:
-                    try:
-                        stream_obj = await genai_client.aio.models.generate_content_stream(
-                            model=GEMINI_MODEL,
-                            contents="\n\n".join(cloud_contents),
-                            config=general_config
-                        )
-                        async for chunk in stream_obj:
-                            if chunk.text:
-                                clean_chunk = chunk.text.replace("**", "")
-                                full_text += clean_chunk
-                                streamed_tokens += 1
-                                yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                    except Exception as general_err:
-                        logger.warning(f"General chat stream failed on primary model ({general_err}). Attempting fallback model...")
-                        try:
-                            fb_gen_config = {"system_instruction": GENERAL_CHAT_PROMPT, "temperature": 0.5}
-                            if "2.5" in GEMINI_FALLBACK_MODEL:
-                                fb_gen_config["thinking_config"] = {"thinking_budget": 0}
-                            stream_obj = await genai_client.aio.models.generate_content_stream(
-                                model=GEMINI_FALLBACK_MODEL,
-                                contents="\n\n".join(cloud_contents),
-                                config=fb_gen_config
-                            )
-                            async for chunk in stream_obj:
-                                if chunk.text:
-                                    clean_chunk = chunk.text.replace("**", "")
-                                    full_text += clean_chunk
-                                    streamed_tokens += 1
-                                    yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
-                        except Exception as fb_err:
-                            logger.error(f"General chat streaming fallback error: {fb_err}")
+                    async for raw_text in _stream_gemini_chunks(
+                        GEMINI_MODEL,
+                        "\n\n".join(cloud_contents),
+                        GENERAL_CHAT_PROMPT,
+                        0.5,
+                    ):
+                        clean_chunk = raw_text.replace("**", "")
+                        full_text += clean_chunk
+                        streamed_tokens += 1
+                        yield f"data: {json.dumps({'token': clean_chunk, 'role': 'ai', 'done': False})}\n\n"
 
                 if not full_text:
                     fallback_chat = "Halo Mommy, ada yang bisa saya atau tim Klinik Arissa bantu untuk hari ini? 😊"

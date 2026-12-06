@@ -1,4 +1,5 @@
-export type MessageRole = 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit';
+// 'system_error' is client-only (connection/server failures) and is never sent to the backend.
+export type MessageRole = 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit' | 'system_error';
 
 export interface ChatMessage {
   id: string;
