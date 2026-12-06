@@ -44,7 +44,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GATEKEEPER_MODEL = os.getenv("GATEKEEPER_MODEL", "gemini-3.5-flash-lite")
 REFINER_MODEL = os.getenv("REFINER_MODEL", "gemini-3.5-flash-lite")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash")
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-flash-latest")
 GEMINI_HTTP_TIMEOUT_MS = int(os.getenv("GEMINI_HTTP_TIMEOUT_MS", "15000"))
 RATE_LIMIT_CHAT = os.getenv("RATE_LIMIT_CHAT", "20/minute")
 MAX_IMAGE_SIZE_MB = int(os.getenv("MAX_IMAGE_SIZE_MB", "5"))
@@ -1102,7 +1102,7 @@ def _build_gemini_config(model_name: str, system_prompt: str, temperature: float
 
 
 def _candidate_gemini_models(primary_model: str) -> List[str]:
-    ordered = [primary_model, GEMINI_FALLBACK_MODEL, "gemini-2.5-flash", GATEKEEPER_MODEL]
+    ordered = [primary_model, GEMINI_FALLBACK_MODEL, "gemini-flash-latest", GATEKEEPER_MODEL]
     seen: set[str] = set()
     result: List[str] = []
     for m in ordered:
