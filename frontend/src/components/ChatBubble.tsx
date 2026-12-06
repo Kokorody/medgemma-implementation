@@ -46,7 +46,8 @@ function parseMessageStructure(rawText: string): {
   let text = (rawText || '').trim();
 
   let doctorNote: string | null = null;
-  const noteMarkers = ['Catatan dari saya:', 'Catatan Dokter:'];
+  // Older saved chats still carry the previous markers.
+  const noteMarkers = ['Catatan penting:', 'Catatan dari saya:', 'Catatan Dokter:'];
   for (const marker of noteMarkers) {
     const idx = text.indexOf(marker);
     if (idx !== -1) {
@@ -326,14 +327,13 @@ function StructuredEditorialContent({ rawText }: { rawText: string }) {
         return null;
       })}
 
-      {/* Editorial Left-Rule Doctor's Annotation (Identity Motif) */}
       {doctorNote && (
         <div
           className="mt-4 pl-3.5 py-2 border-l-[2.5px] text-left space-y-1"
           style={{ borderColor: 'var(--mauve)' }}
         >
           <p className="text-[12.5px] font-bold" style={{ color: 'var(--mauve-deep)' }}>
-            Catatan edukasi dokter
+            Catatan penting
           </p>
           <p className="text-[14px] leading-relaxed" style={{ color: 'var(--muted)' }}>
             {renderInlineTokens(doctorNote, activeGlossary?.key ?? null, handleToggleTerm)}

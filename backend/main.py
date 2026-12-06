@@ -1592,7 +1592,10 @@ async def chat_consultation(request: Request, chat_req: ChatRequest):
         "Mohon dipahami bahwa sistem AI kami tidak melakukan pembacaan atau diagnosis mandiri terhadap foto USG untuk menjaga keakuratan medis.]"
         if has_image else ""
     )
-    disclaimer = "\n\nCatatan dari saya: Ini adalah analisis awal berdasarkan keluhan yang Mommy sampaikan di chat ya. Untuk penegakan diagnosis yang pasti dan akurat, pastikan untuk tetap melakukan pemeriksaan fisik dan USG langsung dengan saya di Klinik Arissa. 😊"
+    disclaimer = (
+        "\n\nCatatan penting: Ini adalah informasi edukasi awal dari asisten AI Klinik Arissa berdasarkan keluhan yang Mommy sampaikan di chat, bukan diagnosis dokter. "
+        "Untuk diagnosis yang pasti, tetap lakukan pemeriksaan fisik dan USG langsung bersama dr. Kemas Anhar, SpOG, MARS di Klinik Arissa ya. 😊"
+    )
 
     # Streaming vs Legacy Synchronous Mode Selector
     is_streaming_request = bool(

@@ -196,7 +196,8 @@ def test_chat_endpoint_graceful_degradation(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["role"] == "ai"
-    assert "Catatan dari saya" in data["content"]
+    assert "Catatan penting" in data["content"]
+    assert "dengan saya" not in data["content"]
     assert "Klinik Arissa" in data["content"]
 
 def test_security_headers_present():
