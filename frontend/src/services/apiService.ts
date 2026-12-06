@@ -1,4 +1,4 @@
-import { ChatMessage, PatientContext } from '../types';
+import { ChatMessage, MessageRole, PatientContext } from '../types';
 
 const API_CHAT_ENDPOINT = '/api/chat';
 
@@ -39,6 +39,22 @@ export function buildConditionSummary(context: PatientContext): string {
   return `\n\n[Kondisi Pasien: ${conditions.join(', ')}]`;
 }
 
+/**
+ * Plain-language text for a failed request. No status codes: patients cannot act on them.
+ */
+export function connectionErrorText(error: any): string {
+  if (error?.name === 'AbortError') {
+    return "Balasan belum datang karena koneksi terlalu lama. Pesan Mommy masih tersimpan di sini, silakan kirim ulang.";
+  }
+  if (error?.status === 429) {
+    return "Pesan terkirim terlalu cepat berturut-turut. Tunggu sekitar satu menit, lalu kirim ulang.";
+  }
+  if (error?.status && error.status >= 500) {
+    return "Server ArisMom sedang bermasalah, jadi pesan Mommy belum terjawab. Silakan kirim ulang sebentar lagi.";
+  }
+  return "Koneksi terputus, jadi pesan Mommy belum terjawab. Periksa sinyal internet, lalu kirim ulang.";
+}
+
 let activeSessionToken: string | null = null;
 
 export function resetSessionToken(): void {
@@ -53,16 +69,19 @@ export async function fetchAIResponse(
   chatHistory: ChatMessage[],
   hasImage: boolean = false,
   patientContext?: PatientContext,
-  onChunk?: (text: string, role?: 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit') => void
+  onChunk?: (text: string, role?: MessageRole) => void
 ): Promise<ChatMessage> {
-  const formattedHistory = chatHistory.map(msg => ({
+  // Connection-error bubbles are UI-only; the backend rejects unknown roles.
+  const sendable = chatHistory.filter(msg => msg.role !== 'system_error');
+  const lastIndex = sendable.length - 1;
+  const formattedHistory = sendable.map((msg, idx) => ({
     id: msg.id,
     role: msg.role,
     content: msg.content,
     timestamp: msg.timestamp instanceof Date ? msg.timestamp.toISOString() : (msg.timestamp || new Date().toISOString()),
     hasImage: msg.hasImage,
-    imageData: msg.imageData,
-    imageMimeType: msg.imageMimeType
+    imageData: idx === lastIndex ? msg.imageData : undefined,
+    imageMimeType: idx === lastIndex ? msg.imageMimeType : undefined
   }));
 
   const payload = {
@@ -117,7 +136,7 @@ export async function fetchAIResponse(
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let accumulatedText = '';
-      let streamRole: 'user' | 'ai' | 'system_triage' | 'system_info' | 'system_limit' = 'ai';
+      let streamRole: MessageRole = 'ai';
       let buffer = '';
 
       while (true) {
@@ -179,40 +198,12 @@ export async function fetchAIResponse(
     clearTimeout(timeoutId);
     console.error("API error during fetchAIResponse:", error);
 
-    if (error.name === 'AbortError') {
-      return {
-        id: Date.now().toString(),
-        role: 'system_triage',
-        content: "Mohon maaf Mommy, koneksi ke server membutuhkan waktu terlalu lama (Error 504 Timeout). Silakan coba kirim ulang pesan, atau langsung hubungi kontak WhatsApp klinik kami jika ada kondisi darurat.",
-        timestamp: new Date()
-      };
-    }
-
-    // 429 Rate limit specific triage
-    if (error.status === 429) {
-      return {
-        id: Date.now().toString(),
-        role: 'system_limit',
-        content: "Batas frekuensi konsultasi tercapai (Error 429). Mohon tunggu sekitar 30–60 detik sebelum mengirim pesan berikutnya untuk memastikan keakuratan analisis.",
-        timestamp: new Date()
-      };
-    }
-
-    // 5xx Server-side error triage
-    if (error.status && error.status >= 500) {
-      return {
-        id: Date.now().toString(),
-        role: 'system_triage',
-        content: `Mohon maaf Mommy, peladen AI sedang mengalami kendala sementara (Error ${error.status}). Mommy dapat mencoba kirim ulang beberapa saat lagi atau langsung menghubungi kontak WhatsApp Klinik Arissa.`,
-        timestamp: new Date()
-      };
-    }
-
-    // Generic friendly error message
+    // Failures are connection problems, not clinical findings: never use 'system_triage' here,
+    // or a server outage renders as a medical emergency card with a 119 call button.
     return {
       id: Date.now().toString(),
-      role: 'system_triage',
-      content: "Mohon maaf Mommy, sistem konsultasi sedang mengalami gangguan koneksi sementara. Silakan coba kembali beberapa saat lagi atau hubungi kontak klinik kami.",
+      role: 'system_error',
+      content: connectionErrorText(error),
       timestamp: new Date()
     };
   }

@@ -101,10 +101,11 @@ def run_smoke_test(base_url: str):
     start_t = time.time()
     status, headers, body = make_request(f"{base_url}/ready")
     elapsed = int((time.time() - start_t) * 1000)
+    usg_training_enabled = bool(body.get("usg_training_enabled")) if isinstance(body, dict) else False
     assert_test(
         "Readiness & Health Probe (/ready)",
         status == 200 and isinstance(body, dict) and body.get("status") in ("ready", "ok", "healthy"),
-        f"status={status}, latency={elapsed}ms"
+        f"status={status}, latency={elapsed}ms, usg_training={usg_training_enabled}"
     )
 
     # 2. Security Headers & CSP
@@ -230,7 +231,7 @@ def run_smoke_test(base_url: str):
         f"status={status_stream}, sse={'OK' if is_sse else 'NO'}, stream_chunks={'OK' if has_tokens else 'NO'}"
     )
 
-    # 10. USG Image Consultation Redirection (dr. Kemas Anhar & Physical Clinic Booking)
+    # 10. USG Image Handling (MedGemma Training Mode if enabled, else Physical Clinic Redirection)
     usg_payload = {
         "chatHistory": [
             {
@@ -242,14 +243,21 @@ def run_smoke_test(base_url: str):
         ],
         "hasImage": True
     }
-    status_usg, _, body_usg = make_request(f"{base_url}/api/chat", method="POST", payload=usg_payload, timeout=30.0)
+    status_usg, _, body_usg = make_request(f"{base_url}/api/chat", method="POST", payload=usg_payload, timeout=75.0)
     usg_provider = body_usg.get("meta", {}).get("provider") if isinstance(body_usg, dict) else None
     usg_content = body_usg.get("content", "") if isinstance(body_usg, dict) else ""
-    assert_test(
-        "USG Image Redirection to Klinik Arissa Physical Consultation",
-        status_usg == 200 and usg_provider == "usg_clinic_guidance" and ("dr. Kemas Anhar" in usg_content or "Klinik Arissa" in usg_content),
-        f"provider={usg_provider}, clinic_redirect={'OK' if 'Klinik Arissa' in usg_content else 'NO'}"
-    )
+    if usg_training_enabled:
+        assert_test(
+            "USG Image Clinical Processing (MedGemma Training Mode)",
+            status_usg == 200 and usg_provider in ("modal_medgemma", "gemini_fallback") and bool(usg_content),
+            f"provider={usg_provider}, training_mode=ON"
+        )
+    else:
+        assert_test(
+            "USG Image Redirection to Klinik Arissa Physical Consultation",
+            status_usg == 200 and usg_provider == "usg_clinic_guidance" and ("dr. Kemas Anhar" in usg_content or "Klinik Arissa" in usg_content),
+            f"provider={usg_provider}, clinic_redirect={'OK' if 'Klinik Arissa' in usg_content else 'NO'}"
+        )
 
     # Summary
     print(f"\n{BLUE}=================================================================={RESET}")

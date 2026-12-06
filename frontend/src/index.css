@@ -1,123 +1,193 @@
 @import "tailwindcss";
 
-/* ═══════════════════════════════════════════════════════
-   ArisMom Design System — Premium Clinical-Wellness
-   ═══════════════════════════════════════════════════════ */
+/*
+ * ArisMom Unified Editorial Design System
+ * Direction: DESIGN.md (Warm Editorial Clinical-Maternal, ENERGY 1 / RHYTHM 2 / MOTION 2)
+ */
 
 @theme {
-  /* ── Typography ── */
-  --font-sans: "Nunito", ui-sans-serif, system-ui, sans-serif;
-  --font-heading: "Outfit", ui-sans-serif, system-ui, sans-serif;
-
-  /* ── Primary Accent: Warmth & Action (Desaturated Dusty Rose) ── */
-  --color-brand-pink-50: #faf5f6;
-  --color-brand-pink-100: #f4e7e9;
-  --color-brand-pink-200: #e9cfd3;
-  --color-brand-pink-300: #d9b0b8;
-  --color-brand-pink-500: #b87383;
-  --color-brand-pink-600: #a25c6c;
-  --color-brand-pink-700: #8c4756;
-
-  /* ── Secondary Accent: Clinical Trust (Muted Steel Blue) ── */
-  --color-brand-indigo-50: #f4f6f8;
-  --color-brand-indigo-100: #e4e7ec;
-  --color-brand-indigo-200: #c9d0d8;
-  --color-brand-indigo-500: #475a70;
-  --color-brand-indigo-600: #384b60;
-  --color-brand-indigo-700: #2d3d4f;
-  --color-brand-indigo-900: #1a242f;
-
-  /* ── Text ── */
-  --color-text-primary: #1a242f;
-  --color-text-secondary: #5c4a4e;
-
-  /* ── Shadows (Weightless, Ambient, Rose-Undertone) ── */
-  --shadow-soft-xl: 0 25px 50px -12px rgba(162, 92, 108, 0.06);
-  --shadow-soft-lg: 0 16px 32px -8px rgba(162, 92, 108, 0.05), 0 6px 12px -4px rgba(56, 75, 96, 0.03);
-  --shadow-soft-md: 0 8px 24px -6px rgba(162, 92, 108, 0.04);
-  --shadow-glass: 0 8px 32px 0 rgba(162, 92, 108, 0.03);
-  --shadow-btn-rose: 0 8px 20px -4px rgba(162, 92, 108, 0.18);
-  --shadow-inner-refraction: inset 0 1px 0 rgba(255, 255, 255, 0.15);
-
-  /* ── Radius (Approachability) ── */
-  --radius-3xl: 24px;
-  --radius-pill: 9999px;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Fraunces Variable", Georgia, "Times New Roman", serif;
+  --font-heading: "Fraunces Variable", Georgia, "Times New Roman", serif;
 }
 
-/* ── Global Body Gradient ── */
-body {
-  background: linear-gradient(180deg, #faf5f6 0%, #ffffff 40%, #ffffff 100%);
-  min-height: 100dvh;
-  color: var(--color-text-primary);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.75;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+:root {
+  color-scheme: light;
+  --paper: #FBF7F4;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7EFEA;
+  --blush: #F4E6E8;
+  --rule: #E8DAD6;
+  --rule-strong: #D5BFC3;
+  --ink: #33212B;
+  --muted: #634C56;
+  --placeholder: #76606A;
+  --mauve: #A65E6E;
+  --mauve-deep: #8A4657;
+  --mauve-hover: #753848;
+  --btn-bg: #8A4657;
+  --btn-hover: #753848;
+  --btn-fg: #FFFFFF;
+  --btn-disabled-bg: #CEB8BF;
+  --btn-disabled-fg: #59454D;
+
+  --amber-bg: #FDF5E8;
+  --amber-rule: #E6C48E;
+  --amber-ink: #6B3600;
+
+  --red-bg: #FBEDEB;
+  --red-rule: #E6BAB4;
+  --red: #9E241C;
+  --red-btn: #9E241C;
+  --red-btn-hover: #821C15;
+  --red-btn-fg: #FFFFFF;
+
+  --backdrop: rgba(36, 22, 29, 0.48);
+  --composer-shadow: 0 14px 32px -20px rgba(96, 46, 59, 0.42);
+  --sheet-shadow: 0 24px 56px -16px rgba(51, 33, 43, 0.28);
 }
 
-/* ═══════════════════════════════════════════════════════
-   Custom Utilities
-   ═══════════════════════════════════════════════════════ */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1A1316;
+  --surface: #241B1F;
+  --surface-subtle: #2C2026;
+  --blush: #35232A;
+  --rule: #3D2E35;
+  --rule-strong: #57414B;
+  --ink: #F5ECE8;
+  --muted: #C8B5BE;
+  --placeholder: #A9939D;
+  --mauve: #D48799;
+  --mauve-deep: #E8A6B6;
+  --mauve-hover: #F2BCC9;
+  --btn-bg: #E8A6B6;
+  --btn-hover: #F2BCC9;
+  --btn-fg: #1A1316;
+  --btn-disabled-bg: #46353D;
+  --btn-disabled-fg: #9E8A93;
 
-/* Glassmorphism with inner refraction edge (per design-taste skill §4) */
-@utility glassmorphism {
-  background-color: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(20px) saturate(1.2);
-  -webkit-backdrop-filter: blur(20px) saturate(1.2);
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 32px 0 rgba(162, 92, 108, 0.03);
+  --amber-bg: #2D2112;
+  --amber-rule: #5C4324;
+  --amber-ink: #FAD089;
+
+  --red-bg: #311717;
+  --red-rule: #632B2B;
+  --red: #FCA5A5;
+  --red-btn: #B82E25;
+  --red-btn-hover: #CF3930;
+  --red-btn-fg: #FFFFFF;
+
+  --backdrop: rgba(10, 6, 8, 0.72);
+  --composer-shadow: 0 16px 36px -18px rgba(0, 0, 0, 0.65);
+  --sheet-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.78);
 }
 
-/* Glass card surface with subtle pink border */
-@utility glass-card {
-  background-color: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  border: 1px solid rgba(251, 207, 232, 0.25);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 25px 50px -12px rgba(162, 92, 108, 0.06);
+@layer base {
+  html {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    min-height: 100dvh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  /* R-39: Base interactive pointer affordances */
+  a[href],
+  button,
+  summary,
+  select,
+  label[for],
+  input[type="checkbox"],
+  input[type="radio"],
+  [role="button"],
+  [role="tab"],
+  [role="switch"] {
+    cursor: pointer;
+  }
+
+  :disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* R-32: Consistent keyboard focus ring across all interactive elements */
+  :focus-visible {
+    outline: 2.5px solid var(--mauve-deep);
+    outline-offset: 2px;
+  }
+
+  /* Prevent double focus ring inside composite field shells that highlight on :focus-within */
+  .field-shell input:focus-visible,
+  .field-shell textarea:focus-visible {
+    outline: none;
+  }
 }
 
-/* Minimum 52px tap target for accessibility */
-@utility tap-target {
-  min-height: 52px;
+.field-shell {
+  background-color: var(--surface);
+  border: 1px solid var(--rule);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field-shell:focus-within {
+  border-color: var(--mauve);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mauve-deep) 22%, transparent);
+}
+
+/* Tactile active press feedback (never color alone, R-39) */
+.pressable {
+  transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.pressable:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+/* Minimum 44x44px touch target (R-03) */
+.tap-target {
+  min-height: 44px;
+  min-width: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-/* ═══════════════════════════════════════════════════════
-   Keyframe Animations
-   ═══════════════════════════════════════════════════════ */
-
-/* Heartbeat breathing pulse — replaces bouncing dots */
-@keyframes heartbeat {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.7;
-  }
-  14% {
-    transform: scale(1.15);
-    opacity: 1;
-  }
-  28% {
-    transform: scale(1);
-    opacity: 0.8;
-  }
-  42% {
-    transform: scale(1.08);
-    opacity: 0.95;
-  }
-  56% {
-    transform: scale(1);
-    opacity: 0.7;
-  }
+/* Editorial serif voice */
+.font-editorial {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
 }
 
-@keyframes fadeIn {
+/* Screen-reader only utility */
+.sr-only-clean {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Purposeful, short entrance transitions (MOTION 2) */
+@keyframes riseIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -125,10 +195,10 @@ body {
   }
 }
 
-@keyframes slideUp {
+@keyframes sheetUp {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -136,125 +206,96 @@ body {
   }
 }
 
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    max-height: 0;
-    overflow: hidden;
-  }
-  to {
-    opacity: 1;
-    max-height: 600px;
-  }
-}
-
-@keyframes shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-@keyframes breathe {
+/* Active-only transient states (voice listening & streaming clinical reply) */
+@keyframes voiceWave {
   0%, 100% {
-    opacity: 0.4;
-    transform: scale(0.96);
+    transform: scaleY(0.35);
   }
   50% {
-    opacity: 0.8;
-    transform: scale(1.04);
+    transform: scaleY(1);
   }
 }
 
-/* ── Animation utility classes ── */
-.animate-heartbeat {
-  animation: heartbeat 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+@keyframes streamDot {
+  0%, 100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
-.animate-fadeIn {
-  animation: fadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.animate-rise {
+  animation: riseIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.animate-slideUp {
-  animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.animate-sheet {
+  animation: sheetUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.animate-slideDown {
-  animation: slideDown 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.voice-bar {
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background-color: currentColor;
+  transform-origin: center;
+  animation: voiceWave 0.85s ease-in-out infinite;
 }
 
-.animate-breathe {
-  animation: breathe 3s ease-in-out infinite;
+.voice-bar:nth-child(2) {
+  animation-delay: 0.15s;
 }
 
-/* Shimmer for skeleton loaders */
-.animate-shimmer {
-  background: linear-gradient(90deg, transparent 25%, rgba(162, 92, 108, 0.06) 50%, transparent 75%);
-  background-size: 200% 100%;
-  animation: shimmer 2s ease-in-out infinite;
+.voice-bar:nth-child(3) {
+  animation-delay: 0.3s;
 }
 
-/* ═══════════════════════════════════════════════════════
-   Scrollbar Styling (Subtle, Premium)
-   ═══════════════════════════════════════════════════════ */
+.stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--mauve-deep);
+  animation: streamDot 1.1s ease-in-out infinite;
+}
 
+.stream-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.stream-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+/* Subtle custom scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
+  width: 6px;
+  height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(162, 92, 108, 0.15);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(162, 92, 108, 0.25);
+  background: var(--rule-strong);
+  border-radius: 999px;
 }
 
-/* Hide horizontal scrollbar for chip panels */
-.scrollbar-hide::-webkit-scrollbar {
-  display: none;
-}
-.scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* ═══════════════════════════════════════════════════════
-   Focus & Active States
-   ═══════════════════════════════════════════════════════ */
-
-/* Tactile feedback — physical push on press */
-.press-feedback:active {
-  transform: scale(0.97) translateY(1px);
-}
-
-/* Focus ring — warm rose with WCAG 2.2 AA compliant contrast */
-.focus-ring:focus-visible {
-  outline: 2px solid var(--color-brand-pink-600);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(162, 92, 108, 0.25);
-}
-
-/* ═══════════════════════════════════════════════════════
-   Accessibility: Reduced Motion
-   ═══════════════════════════════════════════════════════ */
+/* R-39: Respect prefers-reduced-motion */
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after {
+  *,
+  ::before,
+  ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .animate-breathe,
-  .animate-heartbeat,
-  .animate-shimmer,
-  .animate-fadeIn,
-  .animate-slideUp,
-  .animate-slideDown {
+
+  .animate-rise,
+  .animate-sheet,
+  .voice-bar,
+  .stream-dot {
     animation: none !important;
   }
 }

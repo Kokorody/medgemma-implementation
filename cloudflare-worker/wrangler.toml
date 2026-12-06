@@ -1,0 +1,27 @@
+name = "aris-mom-edge"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Cloudflare Worker Custom Domains automatically create DNS records and TLS certs
+# once `aris.mom` is active in your Cloudflare account.
+routes = [
+  { pattern = "aris.mom", custom_domain = true },
+  { pattern = "www.aris.mom", custom_domain = true }
+]
+
+[vars]
+# Update if `gcloud run services describe medgemma-prod --region asia-southeast2 --format="value(status.url)"` differs
+CLOUD_RUN_ORIGIN = "https://medgemma-prod-832731046843.asia-southeast2.run.app"
+
+# Secret `EDGE_AUTH_SECRET` is stored encrypted via `npx wrangler secret put EDGE_AUTH_SECRET` (never in this file).
+
+[env.staging]
+name = "aris-mom-edge-staging"
+workers_dev = false
+routes = [
+  { pattern = "staging.aris.mom", custom_domain = true }
+]
+
+[env.staging.vars]
+CLOUD_RUN_ORIGIN = "https://medgemma-staging-832731046843.asia-southeast2.run.app"

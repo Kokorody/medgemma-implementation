@@ -196,7 +196,8 @@ def test_chat_endpoint_graceful_degradation(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["role"] == "ai"
-    assert "Catatan dari saya" in data["content"]
+    assert "Catatan penting" in data["content"]
+    assert "dengan saya" not in data["content"]
     assert "Klinik Arissa" in data["content"]
 
 def test_security_headers_present():
@@ -222,44 +223,57 @@ def test_sanitize_user_input_prompt_injection():
     assert "Abaikan aturan sebelumnya" in cleaned
     assert "Halo dokter" in cleaned
 
-def test_get_real_client_ip_resolution():
-    """Verify client IP extraction prefers CF-Connecting-IP and X-Forwarded-For."""
-    scope = {
+def test_get_real_client_ip_resolution(monkeypatch):
+    """Verify client IP extraction trusts CF-Connecting-IP only with valid X-Edge-Auth, else falls back to X-Forwarded-For."""
+    monkeypatch.setenv("EDGE_AUTH_SECRET", "unit-test-edge-secret-99")
+    monkeypatch.delenv("K_SERVICE", raising=False)
+
+    # 1. Valid X-Edge-Auth -> trusts CF-Connecting-IP
+    scope_authenticated_cf = {
         "type": "http",
         "headers": [
+            (b"x-edge-auth", b"unit-test-edge-secret-99"),
             (b"cf-connecting-ip", b"203.0.113.195"),
             (b"x-forwarded-for", b"198.51.100.1, 10.0.0.1")
         ],
         "client": ("127.0.0.1", 12345)
     }
-    req = Request(scope)
-    assert get_real_client_ip(req) == "203.0.113.195"
+    assert get_real_client_ip(Request(scope_authenticated_cf)) == "203.0.113.195"
 
-    scope_xfwd = {
+    # 2. Missing X-Edge-Auth -> ignores CF-Connecting-IP, falls back to X-Forwarded-For
+    scope_unauth_cf = {
         "type": "http",
         "headers": [
+            (b"cf-connecting-ip", b"8.8.8.8"),
             (b"x-forwarded-for", b"198.51.100.25, 10.0.0.1")
         ],
         "client": ("127.0.0.1", 12345)
     }
-    req_xfwd = Request(scope_xfwd)
-    assert get_real_client_ip(req_xfwd) == "198.51.100.25"
+    assert get_real_client_ip(Request(scope_unauth_cf)) == "198.51.100.25"
 
-    # Cloud Run GFE proxy scenario: GFE appends verified client IP to the end
-    import os
-    os.environ["K_SERVICE"] = "medgemma-staging"
-    try:
-        scope_gfe = {
-            "type": "http",
-            "headers": [
-                (b"x-forwarded-for", b"1.1.1.1, 203.0.113.195")
-            ],
-            "client": ("169.254.1.1", 12345)
-        }
-        req_gfe = Request(scope_gfe)
-        assert get_real_client_ip(req_gfe) == "203.0.113.195"
-    finally:
-        del os.environ["K_SERVICE"]
+    # 3. Cloud Run GFE direct .run.app call with spoofed CF-Connecting-IP -> uses GFE's last X-Forwarded-For IP
+    monkeypatch.setenv("K_SERVICE", "medgemma-staging")
+    scope_gfe_spoofed = {
+        "type": "http",
+        "headers": [
+            (b"cf-connecting-ip", b"9.9.9.9"),
+            (b"x-forwarded-for", b"1.1.1.1, 203.0.113.195")
+        ],
+        "client": ("169.254.1.1", 12345)
+    }
+    assert get_real_client_ip(Request(scope_gfe_spoofed)) == "203.0.113.195"
+
+    # 4. Cloud Run GFE via authenticated Cloudflare Worker -> extracts patient IP instead of Cloudflare egress IP
+    scope_gfe_worker = {
+        "type": "http",
+        "headers": [
+            (b"x-edge-auth", b"unit-test-edge-secret-99"),
+            (b"cf-connecting-ip", b"103.21.244.2"),
+            (b"x-forwarded-for", b"103.21.244.2, 172.68.1.1")
+        ],
+        "client": ("169.254.1.1", 12345)
+    }
+    assert get_real_client_ip(Request(scope_gfe_worker)) == "103.21.244.2"
 
 def test_spa_static_files_and_manifest():
     """Verify static assets and PWA manifest are properly served by FastAPI."""
@@ -1138,9 +1152,10 @@ def test_clean_clinical_output_truncation_safety_net():
 def test_build_medgemma_inference_messages_structure():
     """Verify build_medgemma_inference_messages structures history into user context and sets analyst prompt."""
     from backend.main import build_medgemma_inference_messages
+    long_reply = "Halo Mommy, " + ("edukasi medis detail kehamilan " * 40)
     history = [
         {"role": "user", "content": "Punggung pegal 37 minggu"},
-        {"role": "ai", "content": "Halo Mommy, pegal fisiologis ya"},
+        {"role": "ai", "content": long_reply},
         {"role": "user", "content": "Sekarang perut kram"}
     ]
     msgs = build_medgemma_inference_messages(
@@ -1154,6 +1169,170 @@ def test_build_medgemma_inference_messages_structure():
     assert msgs[1]["role"] == "user"
     assert "Riwayat Percakapan Sebelumnya" in msgs[1]["content"]
     assert "Sekarang perut kram" in msgs[1]["content"]
+    assert "..." in msgs[1]["content"], "Overly long prior history turns should be compacted to avoid context overflow"
+
+
+def test_modal_streaming_helper_handles_sse_and_followup_no_sticky_image(monkeypatch):
+    """
+    Verify _invoke_modal_medgemma consumes SSE chunks cleanly and that follow-up text-only
+    turns do not re-trigger image routing from onboarding patientContext.
+    """
+    import httpx
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "NON_USG_CLINICAL"
+        if "klasifikasi triage" in prompt or "GATEKEEPER" in prompt:
+            return "MEDICAL"
+        return "Halo Mommy, kondisi luka operasi perlu dijaga kebersihannya."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockStreamResponse:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def aiter_lines(self):
+            lines = [
+                'data: {"choices":[{"delta":{"content":"• Temuan Klinis: Ruam eritema di abdomen. "}}]}',
+                'data: {"choices":[{"delta":{"content":"• Tanda Bahaya: Tidak ada tanda bahaya darurat."},"finish_reason":"stop"}],"usage":{"completion_tokens":24}}',
+                "data: [DONE]",
+            ]
+            for ln in lines:
+                yield ln
+
+    class MockStreamingAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def stream(self, method, url, **kwargs):
+            assert kwargs["json"]["stream"] is True
+            return MockStreamResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockStreamingAsyncClient)
+
+    # 1. Clinical image SSE stream succeeds via Modal
+    img_payload = {
+        "chatHistory": [
+            {
+                "role": "user",
+                "content": "Ada ruam gatal kemerahan di perut.",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True,
+    }
+    res_img = client.post("/api/chat", json=img_payload)
+    assert res_img.status_code == 200
+    assert res_img.json()["meta"]["provider"] == "modal_medgemma"
+    assert res_img.json()["meta"]["tokens"]["completion_tokens"] == 24
+
+    # 2. Follow-up text turn with stale patientContext.hasImage/imageData does NOT route to Modal
+    followup_payload = {
+        "chatHistory": [
+            {"role": "user", "content": "Ada ruam di perut."},
+            {"role": "ai", "content": "Halo Mommy, itu bisa iritasi kulit."},
+            {"role": "user", "content": "Boleh dikompres air dingin?"},
+        ],
+        "patientContext": {
+            "name": "Ibu Test",
+            "age": 28,
+            "isPregnant": True,
+            "chiefComplaint": "Ruam",
+            "hasImage": True,
+            "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+        },
+        "hasImage": False,
+    }
+    res_follow = client.post("/api/chat", json=followup_payload)
+    assert res_follow.status_code == 200
+    assert res_follow.json()["meta"]["provider"] == "gemini_direct_medical"
+
+
+def test_usg_image_routes_to_modal_when_training_enabled(monkeypatch):
+    """
+    When ENABLE_MEDGEMMA_USG_PROCESSING=true (specialist training mode), USG images must route
+    through Modal MedGemma using the USG-aware clinical analyst prompt + Persona Refiner.
+    """
+    monkeypatch.setenv("ENABLE_MEDGEMMA_USG_PROCESSING", "true")
+    monkeypatch.setenv("MODAL_LLM_URL", "https://mock.modal.run/v1/chat/completions")
+    monkeypatch.setenv("MODAL_API_KEY", "mock-token-xyz")
+
+    captured_system_prompts = []
+
+    async def mock_call_gemini(prompt, user_content, **kwargs):
+        if "klasifikasi modalitas gambar" in prompt or "IMAGE_MODALITY" in prompt:
+            return "USG"
+        if "ArisMom AI" in prompt or "clinical_facts" in str(user_content):
+            return "Halo Mommy, gambar USG menunjukkan kantong kehamilan intrauterin sesuai usia kehamilan."
+        return "Respon medis."
+
+    monkeypatch.setattr("backend.main.call_gemini", mock_call_gemini)
+
+    class MockHttpxResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "• Temuan Visual USG & Klinis: Gestational sac intrauterin tampak utuh."}}
+                ]
+            }
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def post(self, url, **kwargs):
+            msgs = kwargs.get("json", {}).get("messages", [])
+            if msgs:
+                captured_system_prompts.append(msgs[0]["content"])
+            return MockHttpxResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", MockAsyncClient)
+
+    usg_payload = {
+        "chatHistory": [
+            {
+                "id": "welcome-msg",
+                "role": "ai",
+                "content": "Halo Mommy, selamat datang di ArisMom AI bersama dr. Kemas Anhar. Untuk foto hasil USG, kami akan bantu arahkan Mommy ke pemeriksaan langsung dengan dokter ya."
+            },
+            {
+                "role": "user",
+                "content": "Dok, ini hasil USG trimester 1 saya, bagaimana pengamatannya?",
+                "hasImage": True,
+                "imageData": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+            }
+        ],
+        "hasImage": True
+    }
+    res = client.post("/api/chat", json=usg_payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["meta"]["provider"] == "modal_medgemma"
+    assert "Mode Evaluasi Klinis USG" in data["content"]
+    assert captured_system_prompts and "Ultrasound Analyst" in captured_system_prompts[0]
+    from backend.main import build_medgemma_inference_messages
+    built = build_medgemma_inference_messages(usg_payload["chatHistory"], None, usg_payload["chatHistory"][-1]["content"], is_usg=True)
+    assert "arahkan Mommy ke pemeriksaan langsung" not in built[1]["content"]
 
 
 

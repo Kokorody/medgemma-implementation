@@ -30,36 +30,56 @@ client = TestClient(app)
 # 1. ADVERSARIAL TEST SUITE
 # ==============================================================================
 
-def test_adversarial_spoofed_forwarded_headers():
+def test_adversarial_spoofed_forwarded_headers(monkeypatch):
     """
     Adversarial Test: Verify spoofed X-Forwarded-For and CF-Connecting-IP headers
-    are IGNORED when the direct client socket is untrusted (e.g. public IP).
+    are IGNORED when the direct client socket is untrusted, AND spoofed CF-Connecting-IP
+    directly against Cloud Run (*.run.app) is IGNORED unless X-Edge-Auth matches EDGE_AUTH_SECRET.
     """
-    # 1. Untrusted public peer socket (e.g. 203.0.113.50)
+    monkeypatch.setenv("EDGE_AUTH_SECRET", "adv-test-edge-secret-42")
+    monkeypatch.delenv("K_SERVICE", raising=False)
+
+    # 1. Untrusted public peer socket (e.g. 203.0.113.50) even if X-Edge-Auth is sent
     untrusted_scope = {
         "type": "http",
         "headers": [
+            (b"x-edge-auth", b"adv-test-edge-secret-42"),
             (b"x-forwarded-for", b"10.0.0.1, 192.168.1.1, 1.1.1.1"),
             (b"cf-connecting-ip", b"8.8.8.8")
         ],
         "client": ("203.0.113.50", 49152)
     }
-    req_untrusted = Request(untrusted_scope)
-    # MUST return untrusted socket IP, ignoring spoofed headers
-    assert get_real_client_ip(req_untrusted) == "203.0.113.50"
+    assert get_real_client_ip(Request(untrusted_scope)) == "203.0.113.50"
 
-    # 2. Trusted reverse proxy peer socket (e.g. 127.0.0.1 loopback)
+    # 2. Direct call to Cloud Run *.run.app spoofing CF-Connecting-IP with missing/wrong X-Edge-Auth
+    monkeypatch.setenv("K_SERVICE", "medgemma-prod")
+    for bad_headers in (
+        [(b"cf-connecting-ip", b"8.8.8.8"), (b"x-forwarded-for", b"1.2.3.4, 198.51.100.77")],
+        [(b"x-edge-auth", b"forged-wrong-secret"), (b"cf-connecting-ip", b"8.8.8.8"), (b"x-forwarded-for", b"1.2.3.4, 198.51.100.77")],
+    ):
+        spoofed_run_scope = {
+            "type": "http",
+            "headers": bad_headers,
+            "client": ("169.254.169.126", 8080)
+        }
+        # MUST ignore spoofed 8.8.8.8 and fall back to GFE's verified tail IP
+        assert get_real_client_ip(Request(spoofed_run_scope)) == "198.51.100.77"
+
+    # 3. Trusted reverse proxy + authenticated Cloudflare Worker X-Edge-Auth
     trusted_scope = {
         "type": "http",
         "headers": [
+            (b"x-edge-auth", b"adv-test-edge-secret-42"),
             (b"cf-connecting-ip", b"103.21.244.2"),
             (b"x-forwarded-for", b"103.21.244.2, 172.68.1.1")
         ],
-        "client": ("127.0.0.1", 8080)
+        "client": ("169.254.169.126", 8080)
     }
-    req_trusted = Request(trusted_scope)
-    # MUST extract real client IP from Cloudflare header
-    assert get_real_client_ip(req_trusted) == "103.21.244.2"
+    assert get_real_client_ip(Request(trusted_scope)) == "103.21.244.2"
+
+    # 4. When EDGE_AUTH_SECRET is not configured on backend, CF-Connecting-IP is never trusted
+    monkeypatch.delenv("EDGE_AUTH_SECRET", raising=False)
+    assert get_real_client_ip(Request(trusted_scope)) == "172.68.1.1"
 
 
 def test_adversarial_oversized_and_malformed_image():
@@ -334,7 +354,8 @@ def test_failure_injection_lm_studio_down(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["role"] == "ai"
-    assert "Catatan dari saya" in data["content"]
+    assert "Catatan penting" in data["content"]
+    assert "dengan saya" not in data["content"]
     assert "Klinik Arissa" in data["content"]
 
 

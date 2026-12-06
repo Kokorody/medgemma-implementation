@@ -2,25 +2,54 @@
 node_modules/
 frontend/node_modules/
 
-# Build outputs
+# Build & Vite caches
 dist/
 frontend/dist/
 build/
 coverage/
+.vite/
+frontend/.vite/
 
-# Models
+# Models & large binaries
 backend/model.gguf
 model.gguf
+*.gguf
+*.safetensors
 
-# Secrets
+# Secrets & environment files
 .env*
 !.env.example
 secrets/.env*
 !secrets/.env.example
+cloudflare-worker/.dev.vars*
+cloudflare-worker/.wrangler/
+cloudflare-worker/node_modules/
 
-# OS files & logs
-.DS_Store
-*.log
+# Local AI agent tooling & skills
+.agents/
+skills-lock.json
+
+# Python environments & caches
+.venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editor, IDE & OS artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

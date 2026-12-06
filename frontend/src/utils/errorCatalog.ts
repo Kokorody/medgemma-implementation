@@ -1,224 +1,203 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
- * ArisMom AI - Error Configuration Catalog
- * Comprehensive definitions for Client-Side Errors (4xx) and Server-Side Errors (5xx).
+ *
+ * ArisMom Plain-Indonesian Error Configuration Catalog
  */
 
 export interface ErrorDetails {
   code: number;
   category: 'client' | 'server';
   categoryLabel: string;
-  badge: string;
   title: string;
   subtitle: string;
   description: string;
   suggestions: string[];
   primaryAction: 'home' | 'retry';
   primaryActionLabel: string;
-  showWhatsAppCta: boolean;
   technicalHelp: string;
 }
 
 export const ERROR_CATALOG: Record<number, ErrorDetails> = {
-  // ── Client-Side Errors (4xx) ──
   400: {
     code: 400,
     category: 'client',
-    categoryLabel: 'Client-Side Error (400)',
-    badge: '400 • Permintaan Tidak Valid',
-    title: 'Format Data Tidak Sesuai',
-    subtitle: 'Permintaan tidak dapat diproses oleh sistem',
-    description: 'Sistem mendeteksi adanya data atau gambar yang tidak lengkap atau format yang tidak didukung dalam sesi konsultasi Mommy.',
+    categoryLabel: 'Kendala format kiriman',
+    title: 'Data belum dapat diproses',
+    subtitle: 'Ada isian atau foto yang perlu diperiksa kembali',
+    description:
+      'Sistem mendeteksi format foto atau isian yang belum lengkap. Tidak ada data pribadi Mommy yang hilang.',
     suggestions: [
-      'Pastikan gambar USG berformat JPG/PNG/WebP dengan ukuran wajar (<5MB)',
-      'Periksa kelengkapan isian formulir konsultasi awal',
-      'Muat ulang halaman untuk memulai formulir dengan data segar'
+      'Gunakan foto berformat JPG, PNG, atau WebP dengan ukuran di bawah 5 MB',
+      'Periksa kembali kelengkapan teks pertanyaan Mommy',
+      'Muat ulang halaman untuk memulai dari awal bila diperlukan',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Coba Kirim Ulang',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 400 Bad Request: Malformed payload or validation schema mismatch.'
+    primaryActionLabel: 'Coba kirim ulang',
+    technicalHelp: 'HTTP 400 Bad Request: Payload validation mismatch.',
   },
   403: {
     code: 403,
     category: 'client',
-    categoryLabel: 'Client-Side Error (403)',
-    badge: '403 • Akses Terbatas',
-    title: 'Sesi Telah Kedaluwarsa',
-    subtitle: 'Akses dibatasi demi perlindungan privasi medis',
-    description: 'Sesuai UU Pelindungan Data Pribadi (UU PDP No. 27/2022), sesi konsultasi yang tidak aktif secara otomatis dikunci untuk melindungi rekam medis Mommy.',
+    categoryLabel: 'Sesi ditutup demi privasi',
+    title: 'Sesi konsultasi telah berakhir',
+    subtitle: 'Sesi lama ditutup otomatis agar tetap aman',
+    description:
+      'Sesi yang sudah tidak aktif ditutup supaya percakapan Mommy tidak terbuka bagi orang lain.',
     suggestions: [
-      'Mulai sesi konsultasi baru dengan menekan tombol Beranda',
-      'Pastikan Mommy tidak membuka tautan ini dari browser pihak ketiga yang diblokir',
-      'Hubungi admin jika Mommy memerlukan riwayat konsultasi sebelumnya'
+      'Mulai sesi konsultasi baru melalui tombol Beranda di bawah',
+      'Buka alamat aris.mom langsung di browser Safari atau Chrome bila terkendala',
+      'Hubungi admin WhatsApp Klinik Arissa bila ingin menjadwalkan kontrol',
     ],
     primaryAction: 'home',
-    primaryActionLabel: 'Mulai Sesi Baru',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 403 Forbidden: Session expired or CSRF token mismatch.'
+    primaryActionLabel: 'Mulai sesi baru',
+    technicalHelp: 'HTTP 403 Forbidden: Session expired.',
   },
   404: {
     code: 404,
     category: 'client',
-    categoryLabel: 'Client-Side Error (404)',
-    badge: '404 • Halaman Tidak Ditemukan',
-    title: 'Tautan Tidak Ditemukan',
-    subtitle: 'Halaman yang Mommy tuju mungkin telah berpindah',
-    description: 'Tautan dari Instagram Bio, Linktree, atau riwayat browser Mommy mungkin sudah kedaluwarsa atau terjadi salah pengetikan alamat URL.',
+    categoryLabel: 'Alamat tidak ditemukan',
+    title: 'Halaman tidak ditemukan',
+    subtitle: 'Tautan yang dibuka mungkin sudah berubah',
+    description:
+      'Tautan dari bio Instagram, pesan lama, atau pengetikan alamat mungkin sudah berpindah.',
     suggestions: [
-      'Periksa kembali pengetikan alamat URL di bilah browser',
-      'Gunakan tombol di bawah untuk kembali ke halaman utama konsultasi',
-      'Atau hubungi admin Klinik Arissa langsung untuk jadwal kontrol'
+      'Tekan tombol Kembali ke beranda untuk membuka ruang konsultasi ArisMom',
+      'Periksa kembali alamat web di bilah browser',
+      'Hubungi admin Klinik Arissa bila Mommy langsung ingin daftar periksa',
     ],
     primaryAction: 'home',
-    primaryActionLabel: 'Kembali ke Beranda',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 404 Not Found: Requested resource or route does not exist in SPA bundle.'
+    primaryActionLabel: 'Kembali ke beranda',
+    technicalHelp: 'HTTP 404 Not Found: Unmatched SPA route.',
   },
   429: {
     code: 429,
     category: 'client',
-    categoryLabel: 'Client-Side Error (429)',
-    badge: '429 • Batas Frekuensi Tercapai',
-    title: 'Terlalu Banyak Permintaan',
-    subtitle: 'Mohon istirahat sejenak (Rate Limit)',
-    description: 'Untuk memastikan kestabilan dan keakuratan analisis medis bagi seluruh pasien, sistem membatasi frekuensi pertanyaan dalam 1 menit.',
+    categoryLabel: 'Jeda antrean pesan',
+    title: 'Pesan terkirim terlalu berdekatan',
+    subtitle: 'Mohon tunggu sebentar sebelum mengirim lagi',
+    description:
+      'Agar layanan tetap lancar bagi semua pasien, pengiriman pesan dibatasi beberapa kali setiap menit.',
     suggestions: [
-      'Tunggu sekitar 30–60 detik sebelum mengirim pesan berikutnya',
-      'Gunakan waktu ini untuk memeriksa kembali ringkasan keluhan Mommy',
-      'Untuk kebutuhan darurat medis segera, langsung hubungi hotline IGD 119'
+      'Tunggu sekitar 30 sampai 60 detik sebelum mencoba kembali',
+      'Rangkum keluhan Mommy dalam satu pesan yang jelas',
+      'Untuk kondisi darurat medis, langsung hubungi IGD 119 tanpa menunggu',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Tunggu & Coba Lagi',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 429 Too Many Requests: Rate limiter window triggered (SlowAPI).'
+    primaryActionLabel: 'Coba lagi sekarang',
+    technicalHelp: 'HTTP 429 Too Many Requests: Per-minute rate window active.',
   },
-
-  // ── Server-Side Errors (5xx) ──
   500: {
     code: 500,
     category: 'server',
-    categoryLabel: 'Server-Side Error (500)',
-    badge: '500 • Kendala Sistem Peladen',
-    title: 'Terjadi Kendala di Server',
-    subtitle: 'Tim medis & teknis kami segera menanganinya',
-    description: 'Peladen AI ArisMom mengalami gangguan internal sesaat saat memproses inferensi klinis. Tidak ada data pribadi Mommy yang tersimpan atau bocor.',
+    categoryLabel: 'Gangguan sistem sementara',
+    title: 'Layanan sedang mengalami kendala',
+    subtitle: 'Pesan Mommy belum dapat dijawab saat ini',
+    description:
+      'Server ArisMom mengalami kendala sesaat ketika menyusun jawaban. Data keluhan Mommy tetap aman.',
     suggestions: [
-      'Tunggu beberapa detik lalu tekan tombol Coba Lagi di bawah',
-      'Jika keluhan Mommy mendesak, segera hubungi WhatsApp klinik',
-      'Bila mengalami pendarahan atau nyeri hebat, hubungi IGD 119'
+      'Tunggu beberapa detik lalu tekan tombol Muat ulang di bawah',
+      'Hubungi admin WhatsApp Klinik Arissa untuk jadwal konsultasi dokter',
+      'Bila mengalami perdarahan banyak atau nyeri hebat, segera ke IGD atau telepon 119',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Muat Ulang Halaman',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 500 Internal Server Error: Unhandled backend exception or inference timeout.'
+    primaryActionLabel: 'Muat ulang halaman',
+    technicalHelp: 'HTTP 500 Internal Server Error: Upstream exception.',
   },
   502: {
     code: 502,
     category: 'server',
-    categoryLabel: 'Server-Side Error (502)',
-    badge: '502 • Sambungan Gateway Terputus',
-    title: 'Sambungan Gateway Terganggu',
-    subtitle: 'Koneksi ke sistem kecerdasan buatan terputus',
-    description: 'Server perantara tidak menerima respon tepat waktu dari modul kecerdasan buatan klinis (MedGemma / Gemini Cloud Engine).',
+    categoryLabel: 'Sambungan terputus sementara',
+    title: 'Koneksi ke layanan belum terhubung',
+    subtitle: 'Jaringan sedang memulihkan sambungan',
+    description:
+      'Sambungan ke server konsultasi terputus sementara sehingga balasan belum tampil.',
     suggestions: [
-      'Periksa kestabilan koneksi internet seluler atau Wi-Fi Mommy',
-      'Tekan Coba Lagi untuk menyambungkan ulang jaringan',
-      'Konsultasi dapat dialihkan langsung ke staf perawat kami di klinik'
+      'Periksa sinyal internet seluler atau Wi-Fi Mommy',
+      'Tekan tombol Sambungkan ulang setelah beberapa saat',
+      'Gunakan tombol WhatsApp klinik bila ingin langsung membuat janji periksa',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Sambungkan Ulang',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 502 Bad Gateway: Upstream inference engine did not return valid response.'
+    primaryActionLabel: 'Sambungkan ulang',
+    technicalHelp: 'HTTP 502 Bad Gateway: Upstream worker unreachable.',
   },
   503: {
     code: 503,
     category: 'server',
-    categoryLabel: 'Server-Side Error (503)',
-    badge: '503 • Layanan Sedang Pemeliharaan',
-    title: 'Kapasitas Penuh / Pemeliharaan',
-    subtitle: 'Sistem sedang ditingkatkan atau antrean penuh',
-    description: 'Layanan konsultasi AI sedang menjalani pemeliharaan sistem berkala demi peningkatan akurasi klinis, atau kapasitas konsultasi sedang mencapai batas puncak.',
+    categoryLabel: 'Antrean penuh atau pemeliharaan',
+    title: 'Layanan sedang padat atau dirawat',
+    subtitle: 'Silakan coba kembali beberapa menit lagi',
+    description:
+      'Ruang konsultasi sedang melayani batas antrean penuh atau menjalani perawatan singkat.',
     suggestions: [
-      'Layanan biasanya pulih dalam beberapa menit',
-      'Mommy tetap dapat melakukan reservasi tatap muka dokter via WhatsApp',
-      'Simpan bukti USG Mommy untuk ditunjukkan langsung saat jadwal periksa'
+      'Coba buka kembali dalam beberapa menit ke depan',
+      'Reservasi pemeriksaan tatap muka dokter tetap buka melalui WhatsApp klinik',
+      'Simpan foto USG Mommy untuk ditunjukkan langsung saat jadwal periksa',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Cek Status Layanan',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 503 Service Unavailable: Model worker under maintenance or max concurrency reached.'
+    primaryActionLabel: 'Periksa kembali layanan',
+    technicalHelp: 'HTTP 503 Service Unavailable: Maintenance or concurrency limit.',
   },
   504: {
     code: 504,
     category: 'server',
-    categoryLabel: 'Server-Side Error (504)',
-    badge: '504 • Waktu Tunggu Habis',
-    title: 'Koneksi Melewati Batas Waktu',
-    subtitle: 'Proses analisis membutuhkan waktu lebih lama',
-    description: 'Model klinis memerlukan waktu lebih lama dari biasanya untuk memproses gambar USG atau riwayat klinis yang kompleks.',
+    categoryLabel: 'Waktu tunggu habis',
+    title: 'Balasan memerlukan waktu terlalu lama',
+    subtitle: 'Koneksi melewati batas waktu tunggu',
+    description:
+      'Proses pembacaan pesan atau pengiriman foto melebihi batas waktu jaringan.',
     suggestions: [
-      'Pastikan gambar USG beresolusi jelas namun tidak terlalu besar',
-      'Coba kirim ulang dengan koneksi internet yang lebih stabil',
-      'Gunakan ringkasan pertanyaan yang lebih singkat dan spesifik'
+      'Pastikan sinyal internet stabil sebelum mengirim ulang',
+      'Gunakan pertanyaan yang singkat dan jelas',
+      'Hubungi WhatsApp klinik bila Mommy membutuhkan jadwal kontrol segera',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Kirim Ulang Permintaan',
-    showWhatsAppCta: true,
-    technicalHelp: 'HTTP 504 Gateway Timeout: Multi-turn pipeline exceeded HTTP client response timeout.'
-  }
+    primaryActionLabel: 'Kirim ulang permintaan',
+    technicalHelp: 'HTTP 504 Gateway Timeout: Upstream response timeout.',
+  },
 };
 
-/**
- * Resolves an error code to its full detail definition with sensible fallbacks.
- */
 export function getErrorDetails(code: number | undefined | null): ErrorDetails {
   if (code && ERROR_CATALOG[code]) {
     return ERROR_CATALOG[code];
   }
 
-  // Fallback for unexpected 4xx
   if (code && code >= 400 && code < 500) {
     return {
       code,
       category: 'client',
-      categoryLabel: `Client-Side Error (${code})`,
-      badge: `${code} • Kendala Klien`,
-      title: 'Permintaan Tidak Dapat Diproses',
-      subtitle: 'Terjadi kendala pada perangkat atau tautan',
-      description: 'Permintaan yang dikirim oleh perangkat Mommy tidak dapat diselesaikan oleh sistem. Silakan periksa kembali tautan atau muat ulang.',
+      categoryLabel: 'Kendala halaman',
+      title: 'Permintaan belum dapat diproses',
+      subtitle: 'Silakan kembali ke beranda atau muat ulang',
+      description:
+        'Halaman yang Mommy buka tidak dapat diselesaikan. Silakan kembali ke ruang konsultasi utama.',
       suggestions: [
-        'Muat ulang halaman web',
-        'Kembali ke halaman utama konsultasi',
-        'Hubungi WhatsApp klinik jika masalah berlanjut'
+        'Kembali ke halaman beranda konsultasi',
+        'Muat ulang browser Mommy',
+        'Hubungi WhatsApp Klinik Arissa bila memerlukan bantuan jadwal',
       ],
       primaryAction: 'home',
-      primaryActionLabel: 'Kembali ke Beranda',
-      showWhatsAppCta: true,
-      technicalHelp: `HTTP ${code}: Unclassified client-side error status.`
+      primaryActionLabel: 'Kembali ke beranda',
+      technicalHelp: `HTTP ${code}: Unclassified client status.`,
     };
   }
 
-  // Fallback for unexpected 5xx or unclassified
   const resolvedCode = code && code >= 500 ? code : 500;
   return {
     code: resolvedCode,
     category: 'server',
-    categoryLabel: `Server-Side Error (${resolvedCode})`,
-    badge: `${resolvedCode} • Kendala Sistem Peladen`,
-    title: 'Sistem Sedang Mengalami Kendala',
-    subtitle: 'Peladen kami sedang memulihkan layanan',
-    description: 'Terjadi kendala komunikasi internal pada peladen konsultasi. Tim teknis dan medis kami telah mencatat kendala ini.',
+    categoryLabel: 'Gangguan sistem sementara',
+    title: 'Layanan sedang memulihkan koneksi',
+    subtitle: 'Silakan coba lagi sebentar lagi',
+    description:
+      'Terjadi kendala sementara pada server konsultasi. Mommy tetap dapat menghubungi klinik via WhatsApp.',
     suggestions: [
-      'Tunggu beberapa detik dan tekan tombol Coba Lagi',
-      'Mommy dapat langsung reservasi dokter melalui WhatsApp',
-      'Bila ada keluhan gawat darurat, segera hubungi 119'
+      'Tunggu beberapa detik lalu tekan Muat ulang halaman',
+      'Hubungi admin WhatsApp Klinik Arissa untuk reservasi dokter',
+      'Bila ada keluhan darurat, segera telepon 119',
     ],
     primaryAction: 'retry',
-    primaryActionLabel: 'Muat Ulang Halaman',
-    showWhatsAppCta: true,
-    technicalHelp: `HTTP ${resolvedCode}: Unclassified server-side exception.`
+    primaryActionLabel: 'Muat ulang halaman',
+    technicalHelp: `HTTP ${resolvedCode}: Unclassified server status.`,
   };
 }

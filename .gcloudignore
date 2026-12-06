@@ -6,4 +6,12 @@ frontend/dist
 backend/model.gguf
 model.gguf
 .agents
+.claude
+.pytest_cache
+.vite
 secrets/
+cloudflare-worker/
+Claude outputs/
+USG/
+anti-slop/
+docs/

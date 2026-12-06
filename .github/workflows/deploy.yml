@@ -24,6 +24,10 @@ env:
   PROJECT_ID: arissa-care
   REGION: asia-southeast2
   REPO_NAME: medgemma-repo
+  # Same values as scripts/deploy_staging.* and scripts/deploy_prod.*; none of these are secrets.
+  MODAL_STAGING_URL: https://kmsmuhammadrafi-staging--medgemma-inference-serve.modal.run/v1/chat/completions
+  MODAL_PROD_URL: https://kmsmuhammadrafi--medgemma-inference-serve.modal.run/v1/chat/completions
+  PROD_ALLOWED_ORIGINS: https://aris.mom,https://www.aris.mom
 
 jobs:
   test:
@@ -49,7 +53,8 @@ jobs:
   deploy-staging:
     name: Build & Deploy to Staging
     needs: test
-    if: github.ref == 'refs/heads/main' || github.event.inputs.target_env == 'staging'
+    # A manual production run must not rebuild the staging image it is promoting.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event.inputs.target_env == 'staging'
     runs-on: ubuntu-latest
     environment: staging
     outputs:
@@ -78,9 +83,22 @@ jobs:
           DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}")
           echo "image_digest=${DIGEST}" >> $GITHUB_OUTPUT
 
+      # Keep env vars and secrets in sync with scripts/deploy_staging.ps1 and .sh:
+      # --set-env-vars replaces the whole set, so anything left out here is removed from the service.
       - name: Deploy to Cloud Run Staging
+        env:
+          MODAL_URL: ${{ env.MODAL_STAGING_URL }}
         run: |
+          SECRET_BINDINGS="GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest"
+          if gcloud secrets describe EDGE_AUTH_SECRET --project="${{ env.PROJECT_ID }}" &>/dev/null; then
+            SECRET_BINDINGS="${SECRET_BINDINGS},EDGE_AUTH_SECRET=EDGE_AUTH_SECRET:latest"
+            echo "Mounting EDGE_AUTH_SECRET from Secret Manager."
+          else
+            echo "::warning::EDGE_AUTH_SECRET not in Secret Manager yet; direct GFE IP fallback remains active."
+          fi
+
           gcloud run deploy medgemma-staging \
+            --project "${{ env.PROJECT_ID }}" \
             --image "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:staging" \
             --platform managed \
             --region ${{ env.REGION }} \
@@ -91,13 +109,15 @@ jobs:
             --timeout 120s \
             --memory 512Mi \
             --cpu 1 \
-            --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=${{ secrets.MODAL_STAGING_URL }},ALLOWED_ORIGINS=*" \
-            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" \
+            --set-env-vars "^;^ENVIRONMENT=staging;ENABLE_MEDGEMMA_USG_PROCESSING=true;MODAL_LLM_URL=${MODAL_URL};ALLOWED_ORIGINS=*;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=30000" \
+            --set-secrets "${SECRET_BINDINGS}" \
             --quiet
 
   deploy-production:
     name: Promote Staging Image to Production
-    needs: [test, deploy-staging]
+    # Promotes whatever is already on staging (pushed by deploy-staging or scripts/deploy_staging.*).
+    # It must not wait on deploy-staging: that job is skipped on releases and manual production runs.
+    needs: test
     if: github.event_name == 'release' || github.event.inputs.target_env == 'production'
     runs-on: ubuntu-latest
     environment: production
@@ -113,20 +133,24 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Authorize Docker
-        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
-
-      - name: Re-tag Tested Digest to Production
+      - name: Re-tag Tested Staging Image as Production
         run: |
           STAGING_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:staging"
           PROD_IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:prod"
-          docker pull "${STAGING_IMAGE}"
-          docker tag "${STAGING_IMAGE}" "${PROD_IMAGE}"
-          docker push "${PROD_IMAGE}"
+          gcloud artifacts docker tags add "${STAGING_IMAGE}" "${PROD_IMAGE}" --quiet
 
+      # Keep env vars and secrets in sync with scripts/deploy_prod.ps1 and .sh:
+      # --set-env-vars replaces the whole set, so anything left out here is removed from the service.
+      # "^;^" switches the separator to ";" because ALLOWED_ORIGINS contains a comma.
       - name: Deploy to Cloud Run Production
         run: |
+          if ! gcloud secrets describe EDGE_AUTH_SECRET --project="${{ env.PROJECT_ID }}" &>/dev/null; then
+            echo "::error::EDGE_AUTH_SECRET is missing in Secret Manager; production sits behind Cloudflare and needs it."
+            exit 1
+          fi
+
           gcloud run deploy medgemma-prod \
+            --project "${{ env.PROJECT_ID }}" \
             --image "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPO_NAME }}/gateway:prod" \
             --platform managed \
             --region ${{ env.REGION }} \
@@ -137,6 +161,6 @@ jobs:
             --timeout 120s \
             --memory 512Mi \
             --cpu 1 \
-            --set-env-vars "ENVIRONMENT=production,MODAL_LLM_URL=${{ secrets.MODAL_PROD_URL }},ALLOWED_ORIGINS=${{ secrets.PROD_ALLOWED_ORIGIN }}" \
-            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" \
+            --set-env-vars "^;^ENVIRONMENT=production;MODAL_LLM_URL=${MODAL_PROD_URL};ALLOWED_ORIGINS=${PROD_ALLOWED_ORIGINS};MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=30000" \
+            --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest,EDGE_AUTH_SECRET=EDGE_AUTH_SECRET:latest" \
             --quiet

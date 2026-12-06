@@ -78,6 +78,15 @@ if ($dockerRunning) {
 
 # 6. Deploy to Cloud Run
 Write-Host "`n[6/7] Deploying service '$ServiceName' to Cloud Run ($Region)..." -ForegroundColor Yellow
+$secretBindings = "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest"
+$null = & gcloud.cmd secrets describe EDGE_AUTH_SECRET --project=$ProjectId 2>$null
+if ($LASTEXITCODE -eq 0) {
+    $secretBindings = "$secretBindings,EDGE_AUTH_SECRET=EDGE_AUTH_SECRET:latest"
+    Write-Host "Mounting EDGE_AUTH_SECRET from Secret Manager." -ForegroundColor Cyan
+} else {
+    Write-Host "Note: EDGE_AUTH_SECRET not in Secret Manager yet; direct GFE IP fallback remains active." -ForegroundColor Yellow
+}
+
 gcloud run deploy $ServiceName `
     --image $imageTag `
     --platform managed `
@@ -89,8 +98,8 @@ gcloud run deploy $ServiceName `
     --timeout 120s `
     --memory 512Mi `
     --cpu 1 `
-    --set-env-vars "ENVIRONMENT=staging,MODAL_LLM_URL=$ModalUrl,ALLOWED_ORIGINS=*,MODAL_TIMEOUT_SEC=50.0,INFERENCE_MAX_TOKENS=800,GATEKEEPER_MODEL=gemini-3.5-flash-lite,REFINER_MODEL=gemini-3.5-flash-lite,GEMINI_MODEL=gemini-3.8-flash,GEMINI_FALLBACK_MODEL=gemini-flash-latest" `
-    --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SESSION_SECRET_KEY=SESSION_SECRET_KEY:latest,MODAL_API_KEY=MODAL_API_KEY:latest" `
+    --set-env-vars "^;^ENVIRONMENT=staging;ENABLE_MEDGEMMA_USG_PROCESSING=true;MODAL_LLM_URL=$ModalUrl;ALLOWED_ORIGINS=*;MODAL_TIMEOUT_SEC=50.0;INFERENCE_MAX_TOKENS=800;GATEKEEPER_MODEL=gemini-3.5-flash-lite;REFINER_MODEL=gemini-3.5-flash-lite;GEMINI_MODEL=gemini-3.8-flash;GEMINI_FALLBACK_MODEL=gemini-flash-latest;GEMINI_HTTP_TIMEOUT_MS=30000" `
+    --set-secrets $secretBindings `
     --quiet
 if ($LASTEXITCODE -ne 0) { throw "Cloud Run deployment failed" }
 
